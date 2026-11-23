@@ -195,6 +195,7 @@ def solution_branches(auxiliary, *, shift=sp.S.Zero, initial=None, sign=1, veloc
         radicand = p.subs(w, value)
         if auxiliary.squared and radicand.is_negative:
             raise SEMError("initial value is outside the real branch")
+        # For a squared law, a simple root admits a turn because P'(w) is nonzero.
         if radicand.is_zero and (not auxiliary.squared or p.diff(w).subs(w, value).is_zero):
             branches.append(AuxiliaryBranch("stationary_initial", "explicit", value, stationary=value))
         else:
@@ -240,6 +241,7 @@ def verify_auxiliary(auxiliary, branch):
         conditions = unique_conditions(conditions, checks.conditions)
     elif branch.elliptic:
         s, pullback, rate, m, shift = branch.elliptic
+        # The first integral for s = sn(rate * (z - shift), m)**2 keeps this check algebraic.
         velocity_squared = pullback.diff(s)**2 * 4*rate**2*s*(1-s)*(1-m*s)
         residual = velocity_squared-p.subs(w, pullback)
         conditions = unique_conditions(conditions, (sp.Gt(rate, 0), sp.Ge(m, 0), sp.Lt(m, 1)),

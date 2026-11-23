@@ -48,6 +48,8 @@ def _linear_identity(basis, reduced, w, v):
     polynomials = [sp.Poly(sp.cancel(value*denominator), w, v) for value in reduced]
     monomials = sorted(set().union(*(set(poly.monoms()) for poly in polynomials)))
     matrix = sp.Matrix([[poly.coeff_monomial(term) for poly in polynomials] for term in monomials])
+    # Pivot columns select independent basis functions. The row reduction gives
+    # the coordinates of each original column in that basis.
     rref, pivots = matrix.rref()
     original_coefficients = sp.symbols(f"b0:{len(basis)}", real=True)
     projection = tuple(sum(rref[row, index]*original_coefficients[index] for index in range(len(basis)))

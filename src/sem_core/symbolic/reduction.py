@@ -74,6 +74,7 @@ def exact_primitive(expression, dependent, z, limits: Limits):
             raise UnsupportedError("first integral requires a polynomial in the highest jet") from exc
         if polynomial.degree() > 1:
             raise UnsupportedError("expression is not an exact total derivative")
+        # Only differentiation with respect to the preceding jet can produce this highest jet.
         coefficient = polynomial.coeff_monomial(jets[j])
         part = sp.integrate(coefficient, jets[j-1])
         primitive += part

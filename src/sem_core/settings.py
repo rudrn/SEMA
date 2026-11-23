@@ -42,6 +42,7 @@ def load_settings(environment: Mapping[str, str] | None = None) -> Settings:
     max_request_bytes = defaults.max_request_bytes
     if "SEM_MAX_REQUEST_BYTES" in environment:
         max_request_bytes = _number(environment["SEM_MAX_REQUEST_BYTES"], "SEM_MAX_REQUEST_BYTES", int)
+    # Only explicitly configured defaults also cap per-request overrides.
     return Settings(replace(defaults.default_limits, **overrides), max_request_bytes, frozenset(overrides))
 
 

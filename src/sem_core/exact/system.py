@@ -66,6 +66,7 @@ def build_coefficient_system(equation, auxiliary, ansatz, unknowns=None, *,
             raise UnsupportedError("coefficient extraction requires an autonomous ODE")
         substitutions = {key: derivation.derivative(ansatz.expression, j) for j, key in enumerate(jets)}
         residue = jet_expression.xreplace(substitutions)
+        # Substitution can cancel a denominator that still restricts the original equation.
         target_conditions.extend(condition.xreplace(dict(zip(indexed, substitutions.values())))
                                  for condition in denominator_conditions(part))
         form = normal_form(residue, auxiliary, velocity=derivation.velocity, limits=limits)
@@ -75,6 +76,7 @@ def build_coefficient_system(equation, auxiliary, ansatz, unknowns=None, *,
         generator = auxiliary.w
         numerator = form.numerator
         if ansatz.family == "square_root":
+            # Positivity makes sqrt(s**2) equal to s when collecting coefficients.
             generator = sp.Dummy("sqrt_w", positive=True)
             numerator = numerator.subs(auxiliary.w, generator**2)
         try:

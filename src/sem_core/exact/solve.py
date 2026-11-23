@@ -25,6 +25,7 @@ def _solutions(equations, unknowns):
         pass
     else:
         solution = sp.linsolve((matrix, rhs), unknowns)
+        # Fixed symbols can take special values that change the matrix rank.
         complete = not (matrix.free_symbols | rhs.free_symbols)
         if solution is sp.S.EmptySet:
             return [], complete

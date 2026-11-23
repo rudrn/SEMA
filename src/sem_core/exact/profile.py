@@ -48,6 +48,7 @@ def _ivp(auxiliary, branch, grid):
     origin, value = map(_real, branch.initial)
     polynomial = sp.lambdify(w, p, "numpy")
     if auxiliary.squared and branch.velocity is None:
+        # Advancing w and v together lets v change sign at a smooth turning point.
         acceleration = sp.lambdify(w, p.diff(w)/2, "numpy")
         radicand = _real(polynomial(value))
         if radicand < 0:
@@ -112,6 +113,7 @@ def _parameter_domain(parameter):
                 raise SEMError("cannot certify the real parameter interval") from exc
             domain = sp.Intersection(domain, allowed)
     components = domain.args if isinstance(domain, sp.Union) else (domain,)
+    # Keep the component anchored at the reference point so inversion cannot cross a singularity.
     selected = next((item for item in components if item.contains(parameter.reference) == sp.S.true), None)
     if not isinstance(selected, sp.Interval):
         raise SEMError("reference must lie in a connected non-singular parameter interval")

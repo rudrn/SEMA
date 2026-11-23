@@ -107,6 +107,7 @@ def _verification_worker(sender, operation, args, kwargs):
 
 def _bounded_verification(operation, args, kwargs, limits):
     if current_process().daemon and limits.timeout_seconds > 0:
+        # Verification inside the solver shares its existing worker deadline.
         return _guarded_verification(operation, args, kwargs)
     messages, expired = run_stream(_verification_worker, (operation, args, kwargs), limits.timeout_seconds)
     if expired:

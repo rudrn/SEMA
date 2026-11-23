@@ -53,6 +53,7 @@ def benchmark_json(configuration: dict, limits: Limits) -> dict:
 def _solve_problem(configuration, limits):
     equation, wave, parameters, z = _read_model(configuration, limits)
     if wave is not None and wave.integrate:
+        # Bind the constant before parsing auxiliary coefficients that can refer to it.
         constant = wave.integration_constant
         if constant is None:
             coordinate, phase, _conditions = wave_coordinates(equation, wave)

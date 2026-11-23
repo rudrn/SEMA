@@ -159,6 +159,7 @@ def _optik_data(family, *, m0, m1, rate=1, mu=1, beta=1, alpha=1,
         raise UnsupportedError("the analytic coordinate primitive is unavailable for this branch")
     if coordinate is not None:
         coordinate = z_shift + direction*(coordinate-coordinate.subs(xi, reference))
+    # For y = ±sqrt(F), y_z**2 = F_xi**2 * xi_z**2 / (4*F).
     factor = W**2/4 if family != "optik_12" else W**4/4
     squared_rhs = sp.Poly(sp.expand(factor*polynomial.subs(W, W**2)), W)
     degree = int(family.split("_")[-1])

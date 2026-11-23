@@ -86,6 +86,7 @@ class Derivation:
                     velocity = v if auxiliary.squared else polynomial
                 result += velocity * sp.diff(value, w)
                 if auxiliary.squared and self.velocity is None:
+                    # The nonconstant branch extends v' = P'(w)/2 through smooth turning points.
                     result += polynomial.diff(w) * sp.diff(value, v) / 2
             derivatives.append(self._reduce(result))
         return derivatives[order]

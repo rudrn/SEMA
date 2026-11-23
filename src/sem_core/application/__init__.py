@@ -41,6 +41,7 @@ def solve_problem(problem: SolveProblem, *, limits: Limits = Limits()) -> SolveR
         reduced = equation
     unknowns = problem.unknowns
     if unknowns and isinstance(unknowns[0], str):
+        # Reduction may introduce a new integration constant eligible for selection.
         table = symbols_by_name(coefficient_symbols(equation, problem.auxiliary, problem.ansatz, problem.branch))
         try:
             unknowns = tuple(table[name] for name in unknowns)

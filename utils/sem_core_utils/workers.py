@@ -11,6 +11,7 @@ def run_stream(worker: Callable, args: tuple, timeout: float, *, done_tag: str =
     if timeout <= 0:
         return (), True
     main = getattr(sys.modules.get("__main__"), "__file__", None)
+    # Spawn needs an importable main module. Interactive POSIX sessions can use fork instead.
     context = get_context("fork" if os.name == "posix" and (not main or main.startswith("<")) else "spawn")
     receiver, sender = context.Pipe(duplex=False)
     process = context.Process(target=worker, args=(sender, *args), daemon=True)

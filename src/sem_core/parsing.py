@@ -69,6 +69,7 @@ class MathParser:
                 self._size(value)
                 return value
             if type(node.value) is float:
+                # The source token preserves the decimal value already rounded in the AST.
                 token = ast.get_source_segment(source, node)
                 if token and len(token) < 100 and _DECIMAL.fullmatch(token):
                     return sp.Rational(token)
