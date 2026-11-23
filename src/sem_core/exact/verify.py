@@ -9,47 +9,16 @@ import sympy as sp
 
 from sem_core_utils.workers import run_stream
 
-from sem_core.domain import Limits, SEMError, UnsupportedError, VerificationResult, substitute_auxiliary
+from sem_core.domain import Limits, SEMError, UnsupportedError, VerificationResult
 from sem_core.domain.conditions import (canonical_conditions, denominator_conditions, radical_conditions,
                                         specialize_conditions, unique_conditions)
-from sem_core.simplest import solution_branches, verify_auxiliary
-from sem_core.simplest.branches import residual_status, simplify_residual
+from sem_core.simplest import verify_auxiliary
 from sem_core.simplest.parametric import parameter_derivative
 from sem_core.symbolic import Derivation, normal_form
 from sem_core.symbolic.reduction import substitute_field, wave_coordinates
+from sem_core.symbolic.residual import residual_status, simplify_residual
 
-
-def specialize_branch(branch, values):
-    if branch is None or not values:
-        return branch
-
-    def apply(value):
-        return value.subs(values, simultaneous=True) if value is not None else None
-
-    parameter = branch.parametrization
-    if parameter:
-        parameter = replace(parameter, profile=apply(parameter.profile), rate=apply(parameter.rate),
-                            interval=apply(parameter.interval), reference=apply(parameter.reference),
-                            shift=apply(parameter.shift), coordinate=apply(parameter.coordinate),
-                            conditions=specialize_conditions(parameter.conditions, values))
-    return replace(branch, expression=apply(branch.expression), stationary=apply(branch.stationary),
-                   conditions=specialize_conditions(branch.conditions, values), domain=apply(branch.domain),
-                   initial=tuple(map(apply, branch.initial)) if branch.initial else None,
-                   velocity=apply(branch.velocity), elliptic=tuple(map(apply, branch.elliptic)),
-                   parametrization=parameter)
-
-
-def materialize(candidate):
-    values = candidate.substitutions
-    auxiliary = substitute_auxiliary(candidate.auxiliary, values)
-    expression = candidate.ansatz.expression.subs(values, simultaneous=True)
-    branch = specialize_branch(candidate.branch, values)
-    if branch is None:
-        branches = solution_branches(auxiliary, include_stationary=False)
-        branch = next((item for item in branches if item.availability == "explicit"), None)
-        if branch is None:
-            branch = next(iter(branches), None)
-    return auxiliary, expression, branch
+from .candidates import materialize
 
 
 def _profile(expression, auxiliary, branch):

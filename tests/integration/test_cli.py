@@ -43,3 +43,38 @@ def test_decimal_input_preserves_rationals():
     x = sp.Symbol("x", real=True)
     parser = MathParser((x,))
     assert parser.parse("0.125*x+3e-2") == x/8+sp.Rational(3, 100)
+
+
+def test_cli_reports_request_above_configured_limit(tmp_path, monkeypatch):
+    config = json.loads((ROOT/"src/sem_core/data/fisher.json").read_text(encoding="utf-8"))
+    config["limits"] = {"max_derivative": 3}
+    request = tmp_path/"fisher.json"
+    request.write_text(json.dumps(config), encoding="utf-8")
+    monkeypatch.setenv("SEM_MAX_DERIVATIVE", "2")
+
+    result = _cli("solve", str(request), cwd=tmp_path)
+
+    assert result.returncode == 2, result.stderr
+    message = json.loads(result.stdout)
+    assert message["status"] == "invalid_input"
+    assert "limits.max_derivative" in message["diagnostics"][0]
+
+
+def test_cli_reports_payload_above_configured_size(tmp_path, monkeypatch):
+    monkeypatch.setenv("SEM_MAX_REQUEST_BYTES", "32")
+
+    result = _cli("benchmark", cwd=tmp_path)
+
+    assert result.returncode == 2, result.stderr
+    assert json.loads(result.stdout) == {
+        "status": "invalid_input", "diagnostics": ["JSON configuration exceeds the size budget"],
+    }
+
+
+def test_cli_uses_package_settings_when_working_directory_has_conf_py(tmp_path):
+    (tmp_path/"conf.py").write_text('raise RuntimeError("unrelated configuration")\n', encoding="utf-8")
+
+    result = _cli("benchmark", cwd=tmp_path)
+
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["matched_expected"] is True

@@ -4,11 +4,26 @@ from __future__ import annotations
 
 import sympy as sp
 
-from sem_core.domain import (CoefficientSystem, LimitError, Limits, ReductionResult,
-                             SEMError, UnsupportedError)
+from sem_core.domain import (AnsatzSpec, AuxiliaryBranch, AuxiliarySpec, CoefficientSystem, EquationSpec,
+                             LimitError, Limits, ReductionResult, SEMError, UnsupportedError)
 from sem_core.domain.conditions import denominator_conditions, unique_conditions
 from sem_core.symbolic import Derivation, normal_form
 from sem_core.symbolic.reduction import jet_form
+
+
+def coefficient_symbols(equation: EquationSpec, auxiliary: AuxiliarySpec, ansatz: AnsatzSpec,
+                        branch: AuxiliaryBranch | None = None) -> set[sp.Symbol]:
+    """Symbols eligible for coefficient collection or parameter selection."""
+    declared = set(ansatz.coefficients) | set(equation.parameters)
+    declared.update(auxiliary.polynomial.free_symbols - {auxiliary.w})
+    declared.update(ansatz.expression.free_symbols - {auxiliary.w, auxiliary.v, auxiliary.z})
+    if branch is not None:
+        branch_terms = (*branch.conditions, branch.expression, branch.stationary, branch.velocity,
+                        *(branch.initial or ()), *branch.elliptic)
+        for item in branch_terms:
+            if item is not None:
+                declared.update(item.free_symbols - {auxiliary.z, auxiliary.w, auxiliary.v})
+    return declared
 
 
 def build_coefficient_system(equation, auxiliary, ansatz, unknowns=None, *,
@@ -29,15 +44,7 @@ def build_coefficient_system(equation, auxiliary, ansatz, unknowns=None, *,
     if (any(not isinstance(item, sp.Symbol) for item in unknowns) or len(set(unknowns)) != len(unknowns)
             or set(unknowns).intersection({auxiliary.w, auxiliary.v, auxiliary.z})):
         raise SEMError("unknowns must be distinct parameter or coefficient symbols")
-    declared = set(ansatz.coefficients) | set(equation.parameters)
-    declared.update(auxiliary.polynomial.free_symbols - {auxiliary.w})
-    declared.update(ansatz.expression.free_symbols - {auxiliary.w, auxiliary.v, auxiliary.z})
-    if branch is not None:
-        branch_terms = (*branch.conditions, branch.expression, branch.stationary, branch.velocity,
-                        *(branch.initial or ()), *branch.elliptic)
-        for item in branch_terms:
-            if item is not None:
-                declared.update(item.free_symbols - {auxiliary.z, auxiliary.w, auxiliary.v})
+    declared = coefficient_symbols(equation, auxiliary, ansatz, branch)
     if set(unknowns) - declared:
         raise SEMError("unknowns must occur in the equation, ansatz or auxiliary branch")
     if branch and branch.stationary is not None:

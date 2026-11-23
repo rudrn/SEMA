@@ -87,6 +87,13 @@ def exact_primitive(expression, dependent, z, limits: Limits):
     return primitive
 
 
+def default_integration_constant(equation: EquationSpec, coordinate: sp.Expr, phase: sp.Expr) -> sp.Symbol:
+    occupied = equation.expression.free_symbols | coordinate.free_symbols | phase.free_symbols
+    if any(str(symbol) == "C1" for symbol in occupied):
+        return sp.Dummy("C1", real=True)
+    return sp.Symbol("C1", real=True)
+
+
 def reduce_to_ode(equation: EquationSpec, reduction: ReductionSpec,
                   limits: Limits = Limits()) -> ReductionResult:
     coordinate, phase, conditions = wave_coordinates(equation, reduction)
@@ -145,10 +152,7 @@ def reduce_to_ode(equation: EquationSpec, reduction: ReductionSpec,
         first_integral = exact_primitive(reduced, y, z, limits)
         constant = reduction.integration_constant
         if constant is None:
-            constant = sp.Symbol("C1", real=True)
-            occupied = equation.expression.free_symbols | coordinate.free_symbols | phase.free_symbols
-            if any(str(symbol) == "C1" for symbol in occupied):
-                constant = sp.Dummy("C1", real=True)
+            constant = default_integration_constant(equation, coordinate, phase)
             reduction = replace(reduction, integration_constant=constant)
         constant = sp.sympify(constant)
         if constant.has(z, x, t, sp.Float):

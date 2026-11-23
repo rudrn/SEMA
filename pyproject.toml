@@ -16,6 +16,12 @@ test = ["pytest>=8.4,<10"]
 [project.scripts]
 sem-core = "sem_core.cli:main"
 
+[tool.setuptools]
+py-modules = ["conf"]
+
+[tool.setuptools.package-dir]
+"" = "src"
+
 [tool.setuptools.packages.find]
 where = ["src", "utils"]
 

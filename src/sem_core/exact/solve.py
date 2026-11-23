@@ -12,7 +12,8 @@ from sem_core_utils.workers import run_stream
 from sem_core.domain import CandidateSolution, Limits, SolveResult
 from sem_core.domain.conditions import (conflicts, denominator_conditions, specialize_conditions,
                                         unique_conditions)
-from .verify import materialize, verify_solution
+from .candidates import materialize
+from .verify import verify_solution
 
 
 def _solutions(equations, unknowns):

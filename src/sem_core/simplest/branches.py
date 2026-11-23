@@ -5,13 +5,15 @@ from __future__ import annotations
 import sympy as sp
 
 from sem_core.domain import AuxiliaryBranch, AuxiliarySpec, AuxiliaryValidation, SEMError, VerificationResult
-from sem_core.domain.conditions import (conflicts, denominator_conditions, radical_conditions,
-                                        unique_conditions)
-from . import _CATALOG
+from sem_core.domain.conditions import denominator_conditions, radical_conditions, unique_conditions
+from sem_core.symbolic.residual import residual_status, simplify_residual
+
+from .catalog import auxiliary_definition
+from .parametric import optik_branch, parameter_derivative, verify_parametrization
 
 
 def validate(auxiliary: AuxiliarySpec) -> AuxiliaryValidation:
-    _symbols, template, squared, _availability, _source = _CATALOG[auxiliary.id]
+    definition = auxiliary_definition(auxiliary.id)
     coefficients = sp.Poly(auxiliary.polynomial, auxiliary.w)
     degree = -1 if coefficients.is_zero else int(coefficients.degree())
     repeated = ()
@@ -22,7 +24,7 @@ def validate(auxiliary: AuxiliarySpec) -> AuxiliaryValidation:
         except (NotImplementedError, sp.PolynomialError):
             repeated = tuple(root for root in sp.roots(gcd) if root.is_real)
     conditions = tuple(sp.Q.real(value) for value in auxiliary.parameters.values() if value.is_real is None)
-    nominal = sp.degree(template, auxiliary.w)
+    nominal = sp.degree(definition.polynomial, auxiliary.w)
     if degree == nominal:
         conditions = unique_conditions(conditions, (sp.Ne(coefficients.LC(), 0),))
     return AuxiliaryValidation(degree, degree < nominal, repeated, conditions)
@@ -183,8 +185,6 @@ def solution_branches(auxiliary, *, shift=sp.S.Zero, initial=None, sign=1, veloc
     elif auxiliary.id in {"jacobi_quartic", "weierstrass_cubic"}:
         branches.extend(_elliptic(auxiliary, shift))
     if optik is not None:
-        from .parametric import optik_branch
-
         branches.append(optik_branch(auxiliary, **optik))
     if initial is not None:
         if len(initial) != 2:
@@ -221,32 +221,7 @@ def solution_branches(auxiliary, *, shift=sp.S.Zero, initial=None, sign=1, veloc
     return tuple(branches)
 
 
-def residual_status(residual, conditions=(), *, independent=(), diagnostics=()):
-    if conflicts(conditions):
-        return VerificationResult("rejected", residual, conditions, (*diagnostics, "inconsistent conditions"))
-    if residual.has(sp.zoo, sp.nan, sp.oo, -sp.oo):
-        return VerificationResult("rejected", residual, conditions, (*diagnostics, "non-finite residual"))
-    if residual == 0:
-        status = "conditional_exact" if conditions else "exact_verified"
-    elif not residual.free_symbols and residual.is_zero is False:
-        status = "rejected"
-    elif residual.free_symbols <= set(independent) and residual.is_zero is False:
-        status = "rejected"
-    else:
-        status = "inconclusive"
-    return VerificationResult(status, residual, conditions, diagnostics)
-
-
-def simplify_residual(expression):
-    value = sp.cancel(sp.together(expression))
-    if value == 0:
-        return value
-    return sp.simplify(value)
-
-
 def verify_auxiliary(auxiliary, branch):
-    from .parametric import parameter_derivative
-
     w, z, p = auxiliary.w, auxiliary.z, auxiliary.polynomial
     conditions = branch.conditions
     if branch.domain.is_empty is True or branch.sign not in {-1, 1}:
@@ -257,7 +232,6 @@ def verify_auxiliary(auxiliary, branch):
         residual = p.subs(w, branch.stationary)
     elif branch.parametrization is not None:
         param = branch.parametrization
-        from .parametric import verify_parametrization
         checks = verify_parametrization(param)
         if checks.status not in {"exact_verified", "conditional_exact"}:
             return checks

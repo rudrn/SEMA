@@ -9,7 +9,9 @@ import sympy as sp
 from sem_core.domain import AuxiliaryBranch, Limits, Parametrization, SEMError, Source, UnsupportedError, W
 from sem_core.domain.conditions import conflicts, denominator_conditions, radical_conditions, unique_conditions
 
-from . import DOI_OPTIK
+from sem_core.symbolic.residual import residual_status, simplify_residual
+
+from .catalog import DOI_OPTIK, get_auxiliary
 
 
 def parameter_derivative(expression, parameter, order, *, limits=Limits()):
@@ -21,8 +23,6 @@ def parameter_derivative(expression, parameter, order, *, limits=Limits()):
 
 
 def verify_parametrization(parameter):
-    from .branches import residual_status, simplify_residual
-
     xi = parameter.xi
     interval_conditions = (parameter.interval.as_relational(xi),) if parameter.interval != sp.S.Reals else ()
     at_reference = parameter.rate.subs(xi, parameter.reference)
@@ -49,8 +49,6 @@ def verify_parametrization(parameter):
 def compose_parametrization(profile, xi, polynomial, rate, *, variable=W, interval=sp.S.Reals,
                             reference=sp.S.Zero, shift=sp.S.Zero, coordinate=None, conditions=(), source=None):
     """Compose a known F with xi'=g(F), checking F_xi²=P(F)."""
-    from .branches import simplify_residual
-
     if (not isinstance(xi, sp.Symbol) or xi.is_real is False or xi == variable
             or not isinstance(interval, sp.Interval)):
         raise SEMError("an explicit real parameter and a connected interval are required")
@@ -179,8 +177,6 @@ def _optik_data(family, *, m0, m1, rate=1, mu=1, beta=1, alpha=1,
 
 def optik_auxiliary(family, **parameters):
     """Construct a registered Optik equation and a matching source parametrization."""
-    from . import get_auxiliary
-
     coefficients, parametrization = _optik_data(family, **parameters)
     auxiliary = replace(get_auxiliary(family, coefficients), availability="implicit_parametric")
     branch = AuxiliaryBranch(f"{family}_parametric", "implicit_parametric", parametrization=parametrization)
