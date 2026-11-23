@@ -1,0 +1,20 @@
+{
+  "equation": {
+    "kind": "pde",
+    "independent": ["x", "t"],
+    "dependent": "u",
+    "expression": "D(u(x,t),t) - D(u(x,t),x,2) - u(x,t)*(1-u(x,t))",
+    "source": {
+      "doi": "10.1016/j.cnsns.2011.10.016",
+      "formula": "(3.2), (3.13)",
+      "page": "2250–2251",
+      "normalization": "d=1, z=x/sqrt(6)-5*t/6",
+      "assumptions": "Real x,t; d>0; z0=0 in the supplied configuration."
+    }
+  },
+  "reduction": {"k": "1/sqrt(6)", "omega": "5/6"},
+  "auxiliary": {"id": "logistic", "parameters": {"k": 1}},
+  "ansatz": {"family": "polynomial", "order": 2},
+  "unknowns": ["a0", "a1", "a2"],
+  "expected_ansatz": "w**2"
+}
