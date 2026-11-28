@@ -1,0 +1,39 @@
+{% set proof = solution.verification %}
+{% if proof.status != 'verified' %}
+Symbolic verification **{{ statuses.get(proof.status, proof.status) }}**. Residual ${{ proof.residual.latex }}$. {{ reasons.get(proof.reason, proof.reason) }}.
+
+{% else %}
+**Verification in the original equation.**
+
+{% if proof.get('substitutions') %}
+The chain rule gives the candidate's derivatives in the original coordinates.
+
+| Original derivative | Value after substitution |
+| --- | --- |
+{% for item in proof.substitutions %}
+| {{ table_math(jet_latex(equation.dependent, equation.independent, item.orders)) }} | {{ table_math(item.value.latex) }} |
+{% endfor %}
+
+{% endif %}
+{% set residual = proof.get('substituted_residual') %}
+{% if residual and residual.text != proof.residual.text %}
+Substituting these expressions gives the residual
+
+$$\mathcal{R}(Q) = {{ residual.latex }}$$
+
+{% endif %}
+{% if proof.get('coefficient_sums') %}
+Expand the residual and collect its coefficients by power of $Q$.
+
+| Power | Contributions to the coefficient | Sum |
+| --- | --- | --- |
+{% for item in proof.coefficient_sums %}
+| $Q^{ {{- item.power -}} }$ | {{ conditions(item.terms, table=true) }} | {{ table_math(item.sum.latex) }} |
+{% endfor %}
+
+{% endif %}
+The original equation holds identically under the stated conditions.
+
+$$\mathcal{R} \equiv {{ proof.residual.latex }}$$
+
+{% endif %}

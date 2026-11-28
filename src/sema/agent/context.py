@@ -1,0 +1,54 @@
+import json
+
+from sema.templating import templates
+from sema.tools.executor import ToolExecutor
+
+MAX_CONTEXT_BYTES = 12_000
+
+
+def compact(value: object) -> str:
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
+
+def prompt() -> str:
+    return templates.get_template("agent/researcher.md.j2").render()
+
+
+def context(tools: ToolExecutor, history: list[dict], system_prompt: str) -> list[dict]:
+    state = tools.state
+    analysis = state.analysis
+    equation = dict(tools.equation)
+    equation["expression"] = "".join(equation["expression"].split())
+    equation["assumptions"] = [
+        "".join(item.split()) for item in equation["assumptions"]
+    ]
+    if equation["traveling_wave"]:
+        equation["traveling_wave"] = {
+            key: "".join(value.split()) if isinstance(value, str) else value
+            for key, value in equation["traveling_wave"].items()
+        }
+    summary = {
+        "equation": equation,
+        "targets": tools.request.target_solution_types,
+        "max_degree": tools.limits.max_degree,
+        "logistic_degrees": analysis.get("logistic_degrees", []),
+        "analysis_status": analysis["status"],
+        "hypotheses": [
+            [item["id"], item["degree"], item["status"]]
+            for item in state.hypotheses.values()
+        ],
+        "verified": list(state.solutions)[:24],
+        "remaining_steps": tools.limits.agent_steps - state.agent_steps,
+        "remaining_tools": tools.limits.tool_calls - state.tool_calls,
+    }
+    messages = [
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": compact(summary)},
+    ]
+    if len(compact(messages).encode()) > MAX_CONTEXT_BYTES:
+        equation["assumptions"] = [item[:384] for item in equation["assumptions"]]
+        summary["assumption_previews"] = True
+        messages[-1]["content"] = compact(summary)
+    if len(compact(messages + history).encode()) <= MAX_CONTEXT_BYTES:
+        messages.extend(history)
+    return messages

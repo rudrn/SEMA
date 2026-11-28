@@ -1,0 +1,229 @@
+import asyncio
+import logging
+from collections.abc import Callable
+from dataclasses import asdict
+from pathlib import Path
+
+from sema.config import Limits, Settings
+from sema.llm.base import Provider
+from sema.llm.deepseek import DeepSeek
+from sema.reporting.files import report_path, save_reports
+from sema.reporting.pdf import PDFExportError
+
+from .contracts import ResearchRequest
+from .ports import RunRepository
+from .process import MathExecutor, MathProcess
+from .protocol import report_protocol
+from .research import conduct
+
+logger = logging.getLogger(__name__)
+
+
+class RunManager:
+    def __init__(
+        self,
+        repository: RunRepository,
+        settings: Settings,
+        *,
+        provider: Provider | None = None,
+        math: MathExecutor | None = None,
+    ) -> None:
+        self.repository = repository
+        self.settings = settings
+        self.math = math if math is not None else MathProcess()
+        key = (
+            settings.deepseek_api_key.get_secret_value()
+            if settings.deepseek_api_key
+            else ""
+        )
+        if provider is None and key.strip():
+            provider = DeepSeek(
+                key, settings.deepseek_base_url, settings.deepseek_model
+            )
+        self.provider = provider
+        self._database = asyncio.Lock()
+        self._reports = asyncio.Lock()
+        self._lifecycle = asyncio.Lock()
+        self._wake = asyncio.Event()
+        self._active: dict[str, asyncio.Task] = {}
+        self._scheduler: asyncio.Task | None = None
+        self._closing = False
+
+    async def db[T](self, operation: Callable[..., T], *args: object) -> T:
+        async with self._database:
+            task = asyncio.create_task(asyncio.to_thread(operation, *args))
+            try:
+                return await asyncio.shield(task)
+            except asyncio.CancelledError:
+                # Finish the transaction before releasing the database lock.
+                await asyncio.gather(task, return_exceptions=True)
+                raise
+
+    async def start(self) -> None:
+        if self._scheduler is not None:
+            raise RuntimeError("run manager already started")
+        await self.db(self.repository.recover)
+        await self._backfill_reports()
+        self._closing = False
+        self._scheduler = asyncio.create_task(self._schedule())
+        self._wake.set()
+
+    async def close(self) -> None:
+        if self._scheduler is None:
+            return
+        self._closing = True
+        self._wake.set()
+        await self._scheduler
+        self._scheduler = None
+        interrupted = []
+        async with self._lifecycle:
+            active = list(self._active.items())
+            for run_id, task in active:
+                row = await self.db(
+                    self.repository.finish, run_id, "interrupted", "scheduler_shutdown"
+                )
+                if row is not None:
+                    self._stop(task)
+                    interrupted.append(row)
+        await asyncio.gather(*(task for _, task in active), return_exceptions=True)
+        for row in interrupted:
+            await self._save_report(row)
+
+    async def submit(self, request: ResearchRequest) -> dict:
+        limits = self.settings.limits(request.search_budget)
+        try:
+            return await self.db(
+                self.repository.create,
+                request.model_dump(mode="json"),
+                asdict(limits),
+                self.settings.max_pending_runs,
+            )
+        finally:
+            self._wake.set()
+
+    async def cancel(self, run_id: str) -> dict | None:
+        task = asyncio.create_task(self._cancel(run_id))
+        try:
+            return await asyncio.shield(task)
+        except asyncio.CancelledError:
+            await asyncio.gather(task, return_exceptions=True)
+            raise
+
+    async def _cancel(self, run_id: str) -> dict | None:
+        async with self._lifecycle:
+            row = await self.db(self.repository.cancel, run_id)
+            task = self._active.get(run_id)
+            if row is not None and task is not None:
+                self._stop(task)
+        if row is not None and task is not None:
+            await asyncio.gather(asyncio.shield(task), return_exceptions=True)
+        if row is not None:
+            await self._save_report(row)
+        return row
+
+    @staticmethod
+    def _stop(task: asyncio.Task) -> None:
+        if task.cancelling() == 0:
+            task.cancel()
+
+    async def healthy(self) -> bool:
+        return (
+            self._scheduler is not None
+            and not self._scheduler.done()
+            and await self.db(self.repository.healthy)
+        )
+
+    async def wait(self, run_id: str) -> dict:
+        while True:
+            row = await self.db(self.repository.get, run_id)
+            if row is None:
+                raise KeyError(run_id)
+            if row["finished_at"] is not None:
+                task = self._active.get(run_id)
+                if task is not None:
+                    await asyncio.gather(asyncio.shield(task), return_exceptions=True)
+                else:
+                    await self._save_report(row)
+                return row
+            await asyncio.sleep(0.05)
+
+    def _finished(self, run_id: str, task: asyncio.Task) -> None:
+        self._active.pop(run_id, None)
+        self._wake.set()
+        if not task.cancelled():
+            task.exception()
+
+    async def _schedule(self) -> None:
+        while True:
+            await self._wake.wait()
+            self._wake.clear()
+            if self._closing:
+                return
+            available = self.settings.max_concurrent_runs - len(self._active)
+            if available > 0:
+                for identity in await self.db(self.repository.pending, available):
+                    async with self._lifecycle:
+                        row = await self.db(self.repository.claim, identity)
+                        if row is not None:
+                            task = asyncio.create_task(self._run(row))
+                            self._active[identity] = task
+                            task.add_done_callback(
+                                lambda finished, run_id=identity: self._finished(
+                                    run_id, finished
+                                )
+                            )
+
+    async def _run(self, row: dict) -> None:
+        run_id = row["id"]
+        try:
+            request = ResearchRequest.model_validate(row["input"])
+            limits = Limits(**row["limits"])
+
+            async def emit(kind: str, payload: dict, state: dict) -> None:
+                await self.db(self.repository.append, run_id, kind, payload, state)
+
+            status, reason = await conduct(
+                request, limits, emit, self.math, self.provider
+            )
+            finished = await self.db(self.repository.finish, run_id, status, reason)
+        except Exception:
+            finished = await self.db(
+                self.repository.finish, run_id, "failed", "unexpected research error"
+            )
+        if finished is not None:
+            await self._save_report(finished)
+
+    async def report_document(self, row: dict) -> dict:
+        events = await self.db(self.repository.events, row["id"], 0, None)
+        return {**row, "events": events, "protocol": report_protocol(events)}
+
+    async def pdf_report(self, row: dict) -> Path | None:
+        await self._save_report(row)
+        path = report_path(self.settings.reports_dir, row["id"], "pdf")
+        return path if path.is_file() else None
+
+    def _has_reports(self, run_id: str) -> bool:
+        directory = self.settings.reports_dir
+        return (
+            report_path(directory, run_id).is_file()
+            and report_path(directory, run_id, "pdf").is_file()
+        )
+
+    async def _save_report(self, row: dict) -> None:
+        async with self._reports:
+            if self._has_reports(row["id"]):
+                return
+            report = await self.report_document(row)
+            try:
+                await asyncio.to_thread(save_reports, self.settings.reports_dir, report)
+            except (OSError, PDFExportError) as error:
+                logger.warning(
+                    "Could not export report for run %s: %s", row["id"], error
+                )
+
+    async def _backfill_reports(self) -> None:
+        for run_id in await self.db(self.repository.finished_ids):
+            if not self._has_reports(run_id):
+                row = await self.db(self.repository.get, run_id)
+                if row is not None:
+                    await self._save_report(row)

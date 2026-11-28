@@ -1,0 +1,6 @@
+{% if solution.parameter_relations %}
+Parameter relations {{ conditions(solution.parameter_relations) }}.
+{% endif %}
+{% if solution.verification.conditions %}
+Conditions for validity {{ conditions(solution.verification.conditions) }}.
+{% endif %}

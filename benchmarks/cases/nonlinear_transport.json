@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "equation": {
+    "kind": "pde",
+    "expression": "uxx + 6*u*ux + u*(u-1)*(3*u+4) - ut",
+    "dependent": "u",
+    "independent": ["x", "t"],
+    "parameters": ["k", "omega"],
+    "assumptions": ["k > 0"],
+    "solve_for": ["k", "omega"],
+    "traveling_wave": {"k": "k", "omega": "omega"}
+  },
+  "mode": "deterministic",
+  "target_solution_types": ["nonconstant"]
+}

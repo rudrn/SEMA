@@ -1,0 +1,12 @@
+
+#let ink = rgb("#17252e")
+#let accent = rgb("#174f64")
+#set page(paper: "a4", fill: white, margin: (x: 22mm, y: 19mm), numbering: "1")
+#set text(font: "Libertinus Serif", lang: "en", size: 11pt, fill: ink)
+#set par(leading: 0.63em, spacing: 0.85em)
+#show heading.where(level: 1): set text(size: 24pt, fill: ink)
+#show heading.where(level: 2): set text(size: 15pt, fill: accent)
+#show heading.where(level: 3): set text(size: 12pt, fill: accent)
+#show quote: set text(fill: accent)
+#set table(stroke: (bottom: 0.4pt + rgb("#d4dfe4")), inset: (x: 7pt, y: 5pt))
+#show table.header: set text(weight: "bold")

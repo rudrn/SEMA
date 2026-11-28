@@ -1,0 +1,36 @@
+{% set statuses = {
+  'analyzed': 'complete',
+  'completed': 'search completed',
+  'budget_exhausted': 'search budget exhausted',
+  'cancelled': 'run cancelled',
+  'failed': 'run failed',
+  'interrupted': 'run interrupted',
+  'verified': 'verified',
+  'rejected': 'rejected',
+  'inconsistent': 'inconsistent system',
+  'inconclusive': 'inconclusive',
+  'timeout': 'computation timed out',
+  'unsupported': 'computation outside supported limits',
+} %}
+{% set reasons = {
+  'agent_steps': 'agent step limit reached',
+  'tokens': 'token limit reached',
+  'tool_calls': 'tool call limit reached',
+  'wall_time': 'time limit reached',
+  'cancelled_by_user': 'cancelled by the user',
+  'deterministic_search_finished': 'search of the selected hypotheses completed',
+  'finish_research': 'the agent ended the search',
+  'incompatible algebraic conditions': 'contradictory algebraic conditions',
+  'nonlinear solver did not exhaust the branches': 'the nonlinear solver enumerated only some branches',
+  'nonzero original residual': 'the residual of the original equation is nonzero',
+  'incompatible or undefined branch': 'the branch is inconsistent or the expression is undefined',
+  'original residual not proved zero': 'the residual could not be proved identically zero',
+  'branch conditions lack a real witness': 'the branch conditions could not be shown to admit real parameters',
+} %}
+{% set algebra_actions = {
+  'factor': 'Set one factor to zero',
+  'linear': 'Eliminate a variable linearly',
+  'zero_pivot': 'Consider the branch with a zero pivot',
+  'nonlinear': 'Solve the remaining nonlinear system symbolically',
+  'leading': 'Apply the condition on the leading coefficient',
+} %}

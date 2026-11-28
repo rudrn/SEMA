@@ -1,6 +1,29 @@
+# Local configuration and run output
+.env
+.env.*
+!/.env.example
+.data/
+/reports/
+
+# Python environments, caches and build output
 .venv/
 __pycache__/
+*.py[cod]
 .pytest_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+/htmlcov/
+/build/
+/dist/
 *.egg-info/
-build/
-dist/
+
+# Local editor and OS files
+/.idea/
+/.vscode/
+.DS_Store
+
+# Reference papers and one-time bootstrap notes
+/papers/
+/CODEX_PROMPT.md
+/README_BOOTSTRAP.md

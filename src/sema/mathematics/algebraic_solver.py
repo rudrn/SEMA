@@ -1,0 +1,262 @@
+from collections import deque
+from dataclasses import dataclass, field
+from typing import Literal
+
+import sympy as sp
+
+from .conditions import contradicts, denominators
+from .equation import Conditions, conditions_unique, specialize
+from .reduction import bounded
+
+MAX_BRANCHES = 96
+
+
+@dataclass(frozen=True)
+class EliminationStep:
+    kind: Literal["factor", "linear", "zero_pivot", "nonlinear", "leading"]
+    equation: sp.Expr | None
+    relations: Conditions
+
+
+@dataclass
+class Branch:
+    equations: tuple[sp.Expr, ...]
+    unknowns: tuple[sp.Symbol, ...]
+    conditions: Conditions
+    values: dict[sp.Symbol, sp.Expr] = field(default_factory=dict)
+    steps: tuple[EliminationStep, ...] = ()
+
+    def assign(
+        self,
+        updates: dict[sp.Symbol, sp.Expr],
+        conditions: Conditions = (),
+        *,
+        source: sp.Expr | None = None,
+    ) -> "Branch":
+        step = EliminationStep(
+            "linear" if source is not None else "nonlinear",
+            source,
+            (
+                *conditions,
+                *(sp.Eq(key, value, evaluate=False) for key, value in updates.items()),
+            ),
+        )
+        conditions = conditions_unique(
+            specialize(self.conditions, updates),
+            conditions,
+            *(denominators(value) for value in updates.values()),
+            tuple(sp.Eq(sp.im(value), 0) for value in updates.values()),
+        )
+        values = {
+            key: value.subs(updates, simultaneous=True)
+            for key, value in self.values.items()
+        }
+        values.update(updates)
+        equations = tuple(
+            expression.subs(updates, simultaneous=True) for expression in self.equations
+        )
+        return Branch(
+            equations,
+            tuple(key for key in self.unknowns if key not in updates),
+            conditions,
+            values,
+            (*self.steps, step),
+        )
+
+
+@dataclass
+class AlgebraResult:
+    branches: list[Branch] = field(default_factory=list)
+    failures: list[dict] = field(default_factory=list)
+
+    def failure(self, status: str, reason: str, count: int = 1) -> None:
+        if count:
+            self.failures.append({"status": status, "reason": reason, "count": count})
+
+
+def _normalize(branch: Branch) -> Branch:
+    equations = []
+    conditions = branch.conditions
+    for expression in branch.equations:
+        bounded(expression)
+        conditions = conditions_unique(conditions, denominators(expression))
+        expression = sp.factor(sp.cancel(expression).as_numer_denom()[0])
+        _, expression = (
+            expression.as_coeff_Mul() if expression != 0 else (None, expression)
+        )
+        if expression == 0:
+            continue
+        if not expression.free_symbols.intersection(branch.unknowns):
+            conditions = conditions_unique(conditions, (sp.Eq(expression, 0),))
+        else:
+            equations.append(expression)
+    return Branch(
+        tuple(dict.fromkeys(equations)),
+        branch.unknowns,
+        conditions,
+        branch.values,
+        branch.steps,
+    )
+
+
+def _factor_branch(branch: Branch) -> list[Branch]:
+    for equation in sorted(branch.equations, key=sp.count_ops):
+        factors = tuple(
+            dict.fromkeys(
+                term.base if isinstance(term, sp.Pow) and term.exp.is_Integer else term
+                for term in sp.Mul.make_args(equation)
+                if term.is_zero is not False
+            )
+        )
+        if not factors or factors == (equation,):
+            continue
+        rest = tuple(value for value in branch.equations if value != equation)
+        return [
+            Branch(
+                (*rest, factor),
+                branch.unknowns,
+                branch.conditions,
+                branch.values,
+                (
+                    *branch.steps,
+                    EliminationStep("factor", equation, (sp.Eq(factor, 0),)),
+                ),
+            )
+            for factor in factors
+        ]
+    return []
+
+
+def _linear_branch(branch: Branch) -> list[Branch]:
+    pairs = sorted(
+        (
+            (equation, unknown)
+            for equation in branch.equations
+            for unknown in branch.unknowns
+            if equation.has(unknown)
+        ),
+        key=lambda pair: (sp.count_ops(pair[0]), sp.default_sort_key(pair[1])),
+    )
+    symbolic = None
+    for equation, unknown in pairs:
+        polynomial = sp.Poly(equation, unknown)
+        if polynomial.degree() != 1:
+            continue
+        pivot, offset = polynomial.all_coeffs()
+        if pivot.is_zero is False:
+            return [branch.assign({unknown: -offset / pivot}, source=equation)]
+        if symbolic is None:
+            symbolic = equation, unknown, pivot, offset
+    if symbolic is None:
+        return []
+    equation, unknown, pivot, offset = symbolic
+    rest = tuple(value for value in branch.equations if value != equation)
+    return [
+        branch.assign({unknown: -offset / pivot}, (sp.Ne(pivot, 0),), source=equation),
+        Branch(
+            (*rest, pivot, offset),
+            branch.unknowns,
+            branch.conditions,
+            branch.values,
+            (
+                *branch.steps,
+                EliminationStep(
+                    "zero_pivot",
+                    equation,
+                    conditions_unique((sp.Eq(pivot, 0), sp.Eq(offset, 0))),
+                ),
+            ),
+        ),
+    ]
+
+
+def _split_nonlinear_leading(branch: Branch) -> list[Branch]:
+    for equation in branch.equations:
+        for unknown in branch.unknowns:
+            if not equation.has(unknown):
+                continue
+            polynomial = sp.Poly(equation, unknown)
+            pivot = sp.factor(polynomial.LC())
+            if (
+                polynomial.degree() < 2
+                or pivot.is_zero is not None
+                or pivot.has(*branch.unknowns)
+            ):
+                continue
+            # Overall numeric factors do not change a zero or nonzero condition.
+            _, pivot = pivot.as_coeff_Mul()
+            nonzero = sp.Ne(pivot, 0)
+            zero = sp.Eq(pivot, 0)
+            if nonzero in branch.conditions:
+                continue
+            rest = tuple(value for value in branch.equations if value != equation)
+            lower = equation - polynomial.LC() * unknown ** polynomial.degree()
+            degenerate = Branch(
+                (*rest, lower),
+                branch.unknowns,
+                conditions_unique(branch.conditions, (zero,)),
+                branch.values,
+                (*branch.steps, EliminationStep("leading", equation, (zero,))),
+            )
+            if zero in branch.conditions:
+                return [degenerate]
+            regular = Branch(
+                branch.equations,
+                branch.unknowns,
+                conditions_unique(branch.conditions, (nonzero,)),
+                branch.values,
+                (*branch.steps, EliminationStep("leading", equation, (nonzero,))),
+            )
+            return [degenerate, regular]
+    return []
+
+
+def solve(
+    equations: tuple[sp.Expr, ...],
+    unknowns: tuple[sp.Symbol, ...],
+    conditions: Conditions,
+) -> AlgebraResult:
+    """Eliminate linear equations with both pivot branches, then attempt nonlinear solving."""
+    queue = deque([Branch(equations, unknowns, conditions)])
+    result = AlgebraResult()
+    for _ in range(MAX_BRANCHES):
+        if not queue:
+            break
+        branch = _normalize(queue.popleft())
+        if contradicts(branch.conditions):
+            result.failure("inconsistent", "incompatible algebraic conditions")
+            continue
+        if not branch.equations:
+            result.branches.append(branch)
+            continue
+        linear = _linear_branch(branch)
+        alternatives = linear if len(linear) == 1 else _factor_branch(branch) or linear
+        alternatives = alternatives or _split_nonlinear_leading(branch)
+        if alternatives:
+            queue.extend(alternatives)
+            continue
+        try:
+            assignments = sp.solve(branch.equations, branch.unknowns, dict=True)
+        except (NotImplementedError, ValueError):
+            assignments = []
+        # SymPy's generic nonlinear result can omit exceptional parameter fibers.
+        if not assignments or any(
+            value.free_symbols - set(branch.unknowns) for value in branch.equations
+        ):
+            result.failure(
+                "inconclusive", "nonlinear solver did not exhaust the branches"
+            )
+        for assignment in assignments[:MAX_BRANCHES]:
+            if not assignment or any(
+                value.has(*assignment) for value in assignment.values()
+            ):
+                result.failure("inconclusive", "cyclic or empty nonlinear substitution")
+                continue
+            queue.append(branch.assign(assignment))
+        result.failure(
+            "inconclusive",
+            "nonlinear solution limit",
+            max(0, len(assignments) - MAX_BRANCHES),
+        )
+    result.failure("inconclusive", "algebraic branch limit", len(queue))
+    return result

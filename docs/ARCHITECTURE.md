@@ -1,0 +1,143 @@
+# SEMA — архитектура
+
+## Цель и границы
+Исследователь передаёт ODE или поддерживаемое эволюционное PDE с параметрами. Сервис ищет частные точные решения, возвращает доказанные результаты и воспроизводимый отчёт. MVP ограничен скалярными автономными полиномиальными ODE и PDE с одной пространственной переменной, допускающими заданную редукцию бегущей волны. Не обещать решение произвольного уравнения.
+
+## Структура
+```text
+sema/
+  AGENTS.md
+  README.md
+  pyproject.toml
+  uv.lock
+  .env.example
+  .gitignore
+  Dockerfile
+  bin/
+    run_agent.py
+    run_benchmark.py
+  src/sema/
+    __init__.py
+    config.py
+    api/
+      app.py
+      routes/
+      schemas/
+    application/
+      run_manager.py
+      ports.py
+      worker.py
+    agent/
+      harness.py
+      state.py
+      strategy.py
+      context.py
+      budgets.py
+    llm/
+      base.py
+      deepseek.py
+    tools/
+      registry.py
+      executor.py
+      mathematical.py
+    mathematics/
+      equation.py
+      parser.py
+      reduction.py
+      balance.py
+      ansatz.py
+      differentiation.py
+      coefficients.py
+      algebraic_solver.py
+      verification.py
+      simplest_equations/
+        base.py
+        logistic.py
+    reporting/
+      renderer.py
+      pdf.py
+    storage/
+      models.py
+      repository.py
+      database.py
+    utils/
+      logging.py
+      serialization.py
+      hashing.py
+  templates/
+    agent/
+      researcher.md.j2
+    report/
+      report.md.j2
+      page.typ
+  benchmarks/
+    cases/
+  tests/
+    unit/
+    integration/
+  docs/
+```
+Создавай файлы по мере реализации, не пустые модули ради дерева. Позднее добавятся riccati.py, jacobi.py, weierstrass.py и transformations.py.
+
+## Границы модулей
+- mathematics: чистые функции и типы, SymPy; без сети и БД.
+- tools: адаптеры математического ядра с валидируемыми аргументами; стабильные идентификаторы результатов.
+- llm: единый протокол chat(messages, tools), StructuredResponse, ToolCall; fake и DeepSeek реализация.
+- agent: исследование, стратегии, бюджет, события; не вызывает HTTP-эндпоинты и не содержит ORM.
+- application: оркестрация жизненного цикла запусков, отмена, сохранение, общий use case CLI/API.
+- storage: реализация repository ports, транзакции SQLite, схемы и миграции.
+- reporting: детерминированная генерация из фактических результатов через шаблоны Jinja. Математическое доказательство берётся из результатов символьной проверки.
+- api: HTTP DTO, маршруты, dependency injection, SSE.
+
+## Контракты домена
+EquationSpec: expression (ограниченная грамматика), kind (ode/pde), dependent, independent, parameters, assumptions, optional traveling_wave.
+ResearchRequest: equation, mode (deterministic/agent), search_budget, optional target solution types.
+Hypothesis: id, parent_id, auxiliary_equation_id, ansatz spec, transformation history, parameter assumptions, status.
+CandidateSolution: expression/implicit representation, parameter relations, domain restrictions, auxiliary relation, provenance.
+VerificationResult: status, residual, assumptions, proof method, reason.
+RunState: run_id, status, input, budgets, hypotheses, solutions, timestamps, last_event_sequence.
+ResearchEvent: run_id, sequence, time, kind, payload; append-only.
+Все DTO версионируются. Не сериализовать произвольные объекты SymPy через pickle; хранить AST с ограниченным декодером, также LaTeX/строку для отображения.
+
+## Выполнение
+POST создаёт запись в БД и возвращает 202 + UUID. RunManager принимает задачу в ограниченную очередь; worker выполняет асинхронный orchestration, а CPU-bound операции запускает в отдельном дочернем процессе. MVP: один Uvicorn worker, один scheduler, ограниченное число одновременных запусков. На старте pending можно подхватить; running после аварии переводить в interrupted, не обещать автоматическое resume. На завершении сохранять доступные результаты. Отмена должна прекращать активный вычислительный процесс и не допускать записи нового результата после перехода в cancelled. Таймаут процесса должен реально завершать процесс, затем join/cleanup.
+
+Состояния: pending → running → completed/failed/cancelled/budget_exhausted/interrupted. Отмена pending разрешена. completed может иметь ноль решений. Переходы атомарны, терминальные состояния неизменяемы. Глобальные лимиты (итерации, вызовы, токены, wall time, одновременно активные запуски) задаются настройками; пользователь может только ужесточить их.
+
+## Инструменты
+Expose to LLM: analyze_equation, find_dominant_balance, list_simplest_equations, solve_with_ansatz, verify_solution, list_hypotheses, finish_research. Аргументы Pydantic, права только на текущий run. Внутренние функции build_ansatz, differentiate, substitute, extract_coefficients, solve_algebraic_system не обязательно выставлять как отдельные tool calls в MVP. solve_with_ansatz возвращает статус каждой алгебраической ветви и ссылки на артефакты, включая проверку. Повторные одинаковые гипотезы отклонять по каноническому хэшу; неизвестные tool/невалидный JSON возвращают типизированную ошибку.
+
+## Agent loop
+1. Загружает исходное уравнение, баланс, доступные стратегии и системный промпт из шаблона Jinja.
+2. Запрашивает модель с JSON schemas инструментов, компактным состоянием и бюджетом.
+3. Исполняет разрешённые tool calls; сохраняет события и результаты; возвращает ответы модели в правильном протоколе.
+4. Выбирает следующую гипотезу или завершает поиск. Harness принудительно останавливает работу при лимите или отмене.
+5. Генерирует отчёт из хранилища независимо от финального текста LLM.
+Контекст ограничивается размером; большие результаты передаются по ID и краткому резюме. Сохранять структурированные действия, настройки, версию модели, время и token usage; не требовать хранения скрытых рассуждений модели.
+
+## API v1
+| Метод | Путь | Контракт |
+|---|---|---|
+| POST | /v1/runs | ResearchRequest → 202, run_id/status |
+| GET | /v1/runs/{id} | состояние, прогресс, счетчики |
+| GET | /v1/runs/{id}/events | SSE, sequence ID, replay через Last-Event-ID |
+| GET | /v1/runs/{id}/solutions | только verified; отдельные статусы кандидатов в событиях |
+| GET | /v1/runs/{id}/report | Markdown, JSON или PDF через query format. 409 до завершения запуска |
+| POST | /v1/runs/{id}/cancel | идемпотентная отмена активного запуска; 409 для остальных завершённых |
+| GET | /health | готовность приложения и БД |
+404 если UUID не существует, 422 если input невалиден. SSE читает persisted events по порядку, heartbeat, прекращается после финального события; отключение клиента не отменяет run.
+
+Пример тела запроса:
+```json
+{
+  "equation": {"kind":"ode","expression":"y2 + 5*y1 + 6*y*(1-y)", "dependent":"y","independent":["z"],"parameters":[]},
+  "mode":"deterministic"
+}
+```
+Здесь y1 и y2 обозначают производные по z. См. MATHEMATICS.md. MVP запускается локально на 127.0.0.1; перед сетевым развёртыванием потребуются аутентификация, квоты и изоляция.
+
+## Конфигурация
+DEEPSEEK_API_KEY, DEEPSEEK_BASE_URL (официальный адрес по документации), DEEPSEEK_MODEL=deepseek-flash, DATABASE_URL, DATA_DIR, REPORTS_DIR, MAX_RUN_SECONDS, MAX_TOOL_SECONDS, MAX_AGENT_STEPS, MAX_CONCURRENT_RUNS, MAX_ANSATZ_DEGREE. Ключ используется в agent mode. Шаблон .env.example содержит параметры и пустое поле для ключа.
+
+## Report
+CLI и API формируют Markdown и JSON из сохранённых результатов и журнала SQLite. При переходе в терминальный статус RunManager публикует `REPORTS_DIR/<run_id>.md` и `REPORTS_DIR/<run_id>.pdf`. Pandoc преобразует сохранённый Markdown в исходник Typst, а Typst собирает PDF в локальном дочернем процессе. При старте восстанавливаются отсутствующие файлы отчётов. Сбой PDF-конвертации сохраняет результат запуска и Markdown. Структура отчёта, критерии приёмки и правила версионирования описаны в [протоколе](PROTOCOL.md).

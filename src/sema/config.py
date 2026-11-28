@@ -1,0 +1,49 @@
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Annotated
+
+from pydantic import Field, SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from sema.application.contracts import SearchBudget
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env", extra="ignore", allow_inf_nan=False
+    )
+
+    deepseek_api_key: SecretStr | None = None
+    deepseek_base_url: str = "https://api.deepseek.com"
+    deepseek_model: str = "deepseek-flash"
+    database_url: str | None = None
+    data_dir: Path = Path(".data")
+    reports_dir: Path = Path("reports")
+    max_run_seconds: Annotated[float, Field(gt=0)] = 90
+    max_tool_seconds: Annotated[float, Field(gt=0)] = 15
+    max_agent_steps: Annotated[int, Field(ge=1)] = 8
+    max_tool_calls: Annotated[int, Field(ge=1)] = 24
+    max_agent_tokens: Annotated[int, Field(ge=1)] = 32_000
+    max_concurrent_runs: Annotated[int, Field(ge=1)] = 2
+    max_pending_runs: Annotated[int, Field(ge=1)] = 32
+    max_ansatz_degree: Annotated[int, Field(ge=1, le=8)] = 4
+
+    def limits(self, request: SearchBudget) -> "Limits":
+        return Limits(
+            min(request.run_seconds or self.max_run_seconds, self.max_run_seconds),
+            min(request.tool_seconds or self.max_tool_seconds, self.max_tool_seconds),
+            min(request.agent_steps or self.max_agent_steps, self.max_agent_steps),
+            min(request.tool_calls or self.max_tool_calls, self.max_tool_calls),
+            min(request.tokens or self.max_agent_tokens, self.max_agent_tokens),
+            min(request.max_degree or self.max_ansatz_degree, self.max_ansatz_degree),
+        )
+
+
+@dataclass(frozen=True)
+class Limits:
+    run_seconds: float
+    tool_seconds: float
+    agent_steps: int
+    tool_calls: int
+    tokens: int
+    max_degree: int

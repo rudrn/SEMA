@@ -1,0 +1,78 @@
+{% set degree = hypothesis.degree %}
+{% set result = hypothesis.get('result', {}) %}
+### Hypothesis {{ hypothesis_number }}. Degree $N={{ degree }}$
+
+{% if not result.get('ansatz') %}
+Computation result **{{ statuses.get(hypothesis.status, hypothesis.status) }}**.
+
+{% if result.get('reason') %}
+{{ result.reason }}
+
+{% endif %}
+{% else %}
+$$F(Q) = {{ result.ansatz.latex }}$$
+
+{% if result.get('leading_condition') %}
+Condition for exact degree ${{ result.leading_condition.latex }}$.
+
+{% elif degree %}
+Exact degree requires $a_{ {{- degree -}} }\ne 0$.
+
+{% endif %}
+{% if result.get('ansatz_derivatives') %}
+Apply the operator $D=(Q^2-Q)\,d/dQ$ repeatedly to $F$.
+
+{% for derivative in result.ansatz_derivatives %}
+- $D^{ {{- loop.index -}} }F = {{ derivative.latex }}$
+{% endfor %}
+
+{% endif %}
+**Coefficient system.** Substitute into the ODE, collect equal powers of $Q$, and set each coefficient to zero.
+
+| Power | Coefficient equation |
+| --- | --- |
+{% for coefficient in result.coefficient_system %}
+| $Q^{ {{- loop.revindex0 -}} }$ | {{ table_math(coefficient.latex ~ '=0') }} |
+{% endfor %}
+
+{% if result.get('leading_contradiction') %}
+{% set obstruction = result.leading_contradiction %}
+The coefficient of $Q^{ {{- obstruction.power -}} }$ forces ${{ obstruction.implies.latex }}$. This contradicts the requirement for exact degree $N={{ degree }}$.
+
+{% endif %}
+{% for solution in result.candidates %}
+#### Branch {{ loop.index }}
+
+{% for step in solution.get('elimination_steps', []) %}
+{{ loop.index }}. {{ algebra_actions.get(step.kind, step.kind) }}{% if step.equation is not none %} in the equation ${{ step.equation.latex }}=0${% endif %}. This gives {{ conditions(step.relations) }}.
+{% endfor %}
+{% if solution.get('elimination_steps') %}
+
+{% endif %}
+{% if solution.get('omitted_eliminations') %}
+Omitted elimination steps {{ solution.omitted_eliminations }}.
+
+{% endif %}
+{% if solution.get('coefficient_relations') %}
+Final coefficients {{ conditions(solution.coefficient_relations) }}.
+
+{% endif %}
+{% if solution.get('free_coefficients') %}
+Free coefficients {{ conditions(solution.free_coefficients) }}.
+
+{% endif %}
+$$F(Q)={{ solution.polynomial.latex }}$$
+
+{% include 'report/conditions.md.j2' %}
+{% include 'report/verification.md.j2' %}
+{% endfor %}
+{% set failures = grouped_failures(result.get('branch_failures', [])) %}
+{% if failures %}
+Other algebraic branches
+
+{% for (status, reason), count in failures.items() %}
+- **{{ statuses.get(status, status) }}** ({{ count }}). {{ reasons.get(reason, reason) }}.
+{% endfor %}
+
+{% endif %}
+{% endif %}

@@ -1,0 +1,80 @@
+import hashlib
+import json
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from typing import Any
+
+type EventSink = Callable[[str, dict, dict], Awaitable[None]]
+_ZERO_RESIDUAL = {
+    "text": "0",
+    "latex": "0",
+    "ast": {"op": "rational", "numerator": "0", "denominator": "1"},
+}
+
+
+def fingerprint(value: Any) -> str:
+    data = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(data.encode()).hexdigest()
+
+
+@dataclass
+class ResearchState:
+    emit: EventSink
+    analysis: dict = field(default_factory=dict)
+    hypotheses: dict[str, dict] = field(default_factory=dict)
+    candidates: dict[str, dict] = field(default_factory=dict)
+    solutions: dict[str, dict] = field(default_factory=dict)
+    tool_calls: int = 0
+    agent_steps: int = 0
+    tokens: int = 0
+    model: str | None = None
+
+    def snapshot(self) -> dict:
+        return {
+            "analysis": self.analysis,
+            "hypotheses": list(self.hypotheses.values()),
+            "solutions": list(self.solutions.values()),
+            "usage": {
+                "tool_calls": self.tool_calls,
+                "agent_steps": self.agent_steps,
+                "tokens": self.tokens,
+                "model": self.model,
+            },
+        }
+
+    async def event(self, kind: str, **payload: Any) -> None:
+        await self.emit(kind, payload, self.snapshot())
+
+    def store_candidates(self, hypothesis_id: str, result: dict) -> list[dict]:
+        candidates = result.get("candidates", [])
+        proofs = [
+            item["verification"]
+            for item in candidates
+            if item["verification"]["status"] == "verified"
+        ]
+        if (result["status"] == "verified") != bool(proofs) or any(
+            proof["residual"] != _ZERO_RESIDUAL for proof in proofs
+        ):
+            raise ValueError("The worker returned an inconsistent verification result")
+        summary = []
+        for candidate in candidates:
+            verification = candidate["verification"]
+            identity = fingerprint(
+                {
+                    "profile": candidate["profile"]["ast"]
+                    or candidate["profile"]["text"],
+                    "relations": candidate["parameter_relations"],
+                    "conditions": sorted(
+                        item["text"] for item in verification["conditions"]
+                    ),
+                }
+            )[:24]
+            status = verification["status"]
+            item = {"id": identity, "hypothesis_id": hypothesis_id, **candidate}
+            self.candidates[identity] = item
+            if status == "verified":
+                self.solutions.setdefault(identity, item)
+            summary.append(
+                {"id": identity, "status": status, "type": candidate["type"]}
+            )
+        return summary

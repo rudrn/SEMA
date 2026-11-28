@@ -1,0 +1,86 @@
+import re
+from collections import Counter
+from fractions import Fraction
+
+import sympy as sp
+
+from sema.mathematics.exposition import jet_latex
+from sema.templating import templates
+
+
+def _code(value: object) -> str:
+    text = " ".join(str(value).split())
+    length = max(map(len, re.findall(r"`+", text)), default=0) + 1
+    delimiter = "`" * length
+    return f"{delimiter} {text} {delimiter}" if length > 1 else f"`{text}`"
+
+
+def _table_math(tex: str) -> str:
+    return "$" + tex.replace("|", r"\vert ") + "$"
+
+
+def _conditions(items: list[dict], *, table: bool = False) -> str:
+    return ", ".join(
+        _table_math(item["latex"]) if table else f"${item['latex']}$" for item in items
+    )
+
+
+def _symbol(name: str) -> str:
+    return sp.latex(sp.Symbol(name))
+
+
+def _power(degree: int, weight: int) -> str:
+    if not degree:
+        return str(-weight)
+    leading = "-p" if degree == 1 else f"-{degree}p"
+    return f"{leading}-{weight}" if weight else leading
+
+
+def _rational(item: dict | None) -> Fraction | None:
+    ast = item.get("ast") if item else None
+    if ast and ast.get("op") == "rational":
+        return Fraction(int(ast["numerator"]), int(ast["denominator"]))
+    return None
+
+
+def _matching_powers(branch: dict, terms: list[dict]) -> list[str]:
+    order = _rational(branch["pole_order"])
+    lowest = _rational(branch.get("leading_power"))
+    if order is None or lowest is None:
+        return []
+    weights = {
+        (item["degree"], item["weight"])
+        for item in terms
+        if lowest == -item["degree"] * order - item["weight"]
+    }
+    return [_power(*key) for key in sorted(weights, reverse=True)]
+
+
+def _grouped_failures(failures: list[dict]) -> Counter[tuple[str, str]]:
+    groups: Counter[tuple[str, str]] = Counter()
+    for failure in failures:
+        groups[failure["status"], failure["reason"]] += failure["count"]
+    return groups
+
+
+def markdown(report: dict) -> str:
+    equation = report["input"]["equation"]
+    solutions = sorted(
+        report["research"].get("solutions", []),
+        key=lambda item: item["type"] != "nonconstant",
+    )
+    return templates.get_template("report/report.md.j2").render(
+        report=report,
+        solutions=solutions,
+        events=report.get("events", []),
+        coordinates=",".join(map(_symbol, equation["independent"])),
+        assumptions=list(map(_code, equation["assumptions"])),
+        code=_code,
+        conditions=_conditions,
+        symbol=_symbol,
+        table_math=_table_math,
+        power=_power,
+        matching_powers=_matching_powers,
+        grouped_failures=_grouped_failures,
+        jet_latex=jet_latex,
+    )

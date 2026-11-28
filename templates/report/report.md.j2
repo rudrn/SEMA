@@ -1,0 +1,169 @@
+{% from 'report/labels.j2' import statuses, reasons, algebra_actions %}
+{% set research = report.research %}
+{% set equation = report.input.equation %}
+{% set analysis = research.get('analysis', {}) %}
+{% set evidence = analysis.get('evidence', {}) %}
+{% set reduced = analysis.get('reduced_equation') %}
+{% set status = report.status %}
+{% set reason = report.get('reason') %}
+{% set profile_name = symbol(equation.dependent) ~ '\\left(' ~ coordinates ~ '\\right)' %}
+# Search for exact solutions
+
+## Explicit solutions
+
+{% for solution in solutions %}
+**{{ 'Nonconstant' if solution.type == 'nonconstant' else 'Constant' }} particular solution {{ loop.index }}.**
+
+$${{ profile_name }} = {{ solution.profile.latex }}$$
+
+The coordinates ${{ coordinates }}$ range over the reals.
+{% if solution.get('shift') %}
+${{ solution.shift.latex }}\in\mathbb{R}$ is an arbitrary shift of the profile.
+{% endif %}
+{% include 'report/conditions.md.j2' %}
+
+> Under the stated conditions, the residual of the original equation is identically zero.
+
+{% else %}
+The search returned no verified particular solutions.
+
+{% endfor %}
+## 1. Original equation and change of variables
+
+{% if evidence %}
+$${{ evidence.original_latex }} = 0$$
+{% else %}
+{{ code(equation.expression ~ ' = 0') }}
+{% endif %}
+
+{% if equation.assumptions %}
+The input assumptions are {{ assumptions | join(', ') }}.
+
+{% endif %}
+{% if not reduced %}
+The run ended before the reduced equation was obtained.
+
+{% else %}
+{% if equation.kind == 'pde' %}
+For a traveling-wave profile, introduce the phase $\xi$.
+
+$$\xi = {{ analysis.phase.latex }}, \qquad {{ profile_name }} = Y(\xi)$$
+
+{% if evidence.get('reductions') %}
+Let $Y_j=d^jY/d\xi^j$, with $Y_0$ denoting the profile itself.
+
+| Derivative in the original PDE | After the change of variables |
+| --- | --- |
+{% for item in evidence.reductions %}
+| {{ table_math(item.jet) }} | {{ table_math(item.value) }} |
+{% endfor %}
+
+{% endif %}
+Substitution gives the following ODE for the profile.
+{% else %}
+Write $\xi$ for the independent variable and $Y_j=d^jY/d\xi^j$ for the profile derivatives.
+{% endif %}
+
+$${{ evidence.get('reduced_latex') or reduced.latex }} = 0$$
+
+{% if analysis.get('conditions') %}
+Conditions on the original parameters {{ conditions(analysis.conditions) }}.
+
+{% endif %}
+{% endif %}
+## 2. Dominant balance and ansatz degree
+
+{% if not reduced %}
+The run produced no data for selecting a degree.
+
+{% else %}
+Set $s=\xi-\xi_*$ and substitute $Y\sim A s^{-p}$, where $p>0$ and $A\ne 0$.
+For the leading singularity to cancel, at least two terms must have the same lowest exponent of $s$.
+
+{% set terms = evidence.get('balance_terms', []) %}
+{% if terms %}
+| Term in the ODE | Exponent of $s$ |
+| --- | --- |
+{% for item in terms %}
+| {{ table_math(item.monomial) }} | ${{ power(item.degree, item.weight) }}$ |
+{% endfor %}
+
+{% endif %}
+{% if evidence.get('omitted_balance_terms') %}
+The table omits {{ evidence.omitted_balance_terms }} terms.
+
+{% endif %}
+{% for branch in analysis.get('balances', []) %}
+{% set pole = branch.pole_order.latex %}
+{% set matching = matching_powers(branch, terms) %}
+{% if matching | length > 1 %}
+Equating the exponents of the leading terms gives ${{ matching | join(' = ') }}$, so $p={{ pole }}$.
+{% elif branch.get('leading_power') %}
+For $p={{ pole }}$, the dominant terms balance at exponent ${{ branch.leading_power.latex }}$.
+{% else %}
+The balance admits $p={{ pole }}$.
+{% endif %}
+
+The coefficient of the leading power must vanish.
+
+$${{ branch.leading.latex }} = 0$$
+
+{% if branch.amplitude %}
+The admissible nonzero amplitude is $A={{ branch.amplitude.latex }}$.
+
+{% endif %}
+{% if branch.conditions %}
+Conditions for this branch {{ conditions(branch.conditions) }}.
+
+{% endif %}
+{% endfor %}
+{% if analysis.get('logistic_degrees') %}
+The logistic function has simple poles in the complex plane. Setting $N=p$ gives the candidate ansatz degrees {{ analysis.logistic_degrees | join(', ') }}.
+
+{% else %}
+The balance yielded no compatible positive integer degree for the logistic ansatz.
+
+{% endif %}
+{% endif %}
+## 3. Ansatz, coefficient system, and verification
+
+{% if research.get('hypotheses') %}
+Use the logistic function satisfying $Q'=Q^2-Q$.
+
+$$Q(\xi)=\frac{1}{1+\exp(\xi-{{ evidence.get('shift_latex', 'c') }})}, \qquad Y(\xi)=F(Q(\xi))$$
+
+{% for hypothesis in research.hypotheses %}
+{% set hypothesis_number = loop.index %}
+{% include 'report/hypothesis.md.j2' %}
+{% endfor %}
+{% else %}
+The run log contains no evaluated hypotheses.
+
+{% endif %}
+{% if events %}
+{% include 'report/events.md.j2' %}
+{% endif %}
+## Run details
+
+Run {{ code(report.id) }}.
+{% if report.get('protocol') %}
+Report protocol version {{ report.protocol.report }}.
+{% if report.protocol.research is not none %}
+Research protocol version {{ report.protocol.research }}.
+{% endif %}
+{% endif %}
+Status **{{ statuses.get(status, status) }}**.
+{% if reason %}
+**Reason for stopping** {{ reasons.get(reason, code(reason)) }}.
+{% endif %}
+{% set usage = research.get('usage', {}) %}
+The run used {{ usage.get('tool_calls', 0) }} tool calls, {{ usage.get('agent_steps', 0) }} agent steps, and {{ usage.get('tokens', 0) }} tokens.
+{% if report.get('limits') %}
+{% set limits = report.limits %}
+The search was limited to degree {{ limits.max_degree }}, {{ '%g' | format(limits.run_seconds) }} s per run, and {{ '%g' | format(limits.tool_seconds) }} s per operation.
+{% endif %}
+{% if usage.get('model') %}
+Model {{ code(usage.model) }}.
+{% endif %}
+
+These conclusions cover the verified particular solutions and the ansatz degrees explored in this run.

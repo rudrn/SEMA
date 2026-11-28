@@ -1,0 +1,10 @@
+{
+  "equation": {
+    "kind": "pde",
+    "expression": "uxx + u*(1-u) - ut",
+    "dependent": "u",
+    "independent": ["x", "t"],
+    "traveling_wave": {"k": "6**(-1/2)", "omega": "-5/6"}
+  },
+  "mode": "deterministic"
+}
