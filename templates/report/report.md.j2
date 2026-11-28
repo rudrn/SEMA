@@ -1,6 +1,8 @@
 {% from 'report/labels.j2' import statuses, reasons, algebra_actions %}
 {% set research = report.research %}
 {% set equation = report.input.equation %}
+{% set narrative = research.get('report_narrative', {}) %}
+{% set prose = narrative.get('sections', {}) %}
 {% set analysis = research.get('analysis', {}) %}
 {% set evidence = analysis.get('evidence', {}) %}
 {% set reduced = analysis.get('reduced_equation') %}
@@ -9,26 +11,7 @@
 {% set profile_name = symbol(equation.dependent) ~ '\\left(' ~ coordinates ~ '\\right)' %}
 # Search for exact solutions
 
-## Explicit solutions
-
-{% for solution in solutions %}
-**{{ 'Nonconstant' if solution.type == 'nonconstant' else 'Constant' }} particular solution {{ loop.index }}.**
-
-$${{ profile_name }} = {{ solution.profile.latex }}$$
-
-The coordinates ${{ coordinates }}$ range over the reals.
-{% if solution.get('shift') %}
-${{ solution.shift.latex }}\in\mathbb{R}$ is an arbitrary shift of the profile.
-{% endif %}
-{% include 'report/conditions.md.j2' %}
-
-> Under the stated conditions, the residual of the original equation is identically zero.
-
-{% else %}
-The search returned no verified particular solutions.
-
-{% endfor %}
-## 1. Original equation and change of variables
+## 1. Original equation
 
 {% if evidence %}
 $${{ evidence.original_latex }} = 0$$
@@ -40,6 +23,13 @@ $${{ evidence.original_latex }} = 0$$
 The input assumptions are {{ assumptions | join(', ') }}.
 
 {% endif %}
+## 2. Change of variables
+
+{% if prose.get('reduction') %}
+> {{ plain_prose(prose.reduction) }}
+
+{% endif %}
+
 {% if not reduced %}
 The run ended before the reduced equation was obtained.
 
@@ -71,7 +61,12 @@ Conditions on the original parameters {{ conditions(analysis.conditions) }}.
 
 {% endif %}
 {% endif %}
-## 2. Dominant balance and ansatz degree
+## 3. Dominant balance and ansatz degree
+
+{% if prose.get('balance') %}
+> {{ plain_prose(prose.balance) }}
+
+{% endif %}
 
 {% if not reduced %}
 The run produced no data for selecting a degree.
@@ -117,21 +112,23 @@ Conditions for this branch {{ conditions(branch.conditions) }}.
 
 {% endif %}
 {% endfor %}
-{% if analysis.get('logistic_degrees') %}
-The logistic function has simple poles in the complex plane. Setting $N=p$ gives the candidate ansatz degrees {{ analysis.logistic_degrees | join(', ') }}.
+{% set orders = analysis.get('pole_orders', analysis.get('logistic_degrees', [])) %}
+{% if orders %}
+Positive integer pole orders {{ orders | join(', ') }} guide the choice of ansatz weight. The basis of each hypothesis determines which weights are available.
 
 {% else %}
-The balance yielded no compatible positive integer degree for the logistic ansatz.
+The balance yielded no compatible positive integer pole order.
 
 {% endif %}
 {% endif %}
-## 3. Ansatz, coefficient system, and verification
+## 4. Ansatz, coefficient system, and verification
+
+{% if prose.get('method') %}
+> {{ plain_prose(prose.method) }}
+
+{% endif %}
 
 {% if research.get('hypotheses') %}
-Use the logistic function satisfying $Q'=Q^2-Q$.
-
-$$Q(\xi)=\frac{1}{1+\exp(\xi-{{ evidence.get('shift_latex', 'c') }})}, \qquad Y(\xi)=F(Q(\xi))$$
-
 {% for hypothesis in research.hypotheses %}
 {% set hypothesis_number = loop.index %}
 {% include 'report/hypothesis.md.j2' %}
@@ -158,6 +155,11 @@ Status **{{ statuses.get(status, status) }}**.
 {% endif %}
 {% set usage = research.get('usage', {}) %}
 The run used {{ usage.get('tool_calls', 0) }} tool calls, {{ usage.get('agent_steps', 0) }} agent steps, and {{ usage.get('tokens', 0) }} tokens.
+{% if narrative.get('status') == 'written' %}
+{{ code(narrative.get('model') or 'the configured model') }} wrote the explanatory paragraphs and used {{ narrative.tokens }} of the reported tokens.
+{% elif narrative %}
+Report commentary unavailable ({{ code(narrative.reason) }}).
+{% endif %}
 {% if report.get('limits') %}
 {% set limits = report.limits %}
 The search was limited to degree {{ limits.max_degree }}, {{ '%g' | format(limits.run_seconds) }} s per run, and {{ '%g' | format(limits.tool_seconds) }} s per operation.
@@ -167,3 +169,29 @@ Model {{ code(usage.model) }}.
 {% endif %}
 
 These conclusions cover the verified particular solutions and the ansatz degrees explored in this run.
+
+## 5. Verified particular solutions
+
+{% if prose.get('outcome') %}
+> {{ plain_prose(prose.outcome) }}
+
+{% endif %}
+
+{% for solution in solutions %}
+**{{ 'Nonconstant' if solution.type == 'nonconstant' else 'Constant' }} particular solution {{ loop.index }}.**
+
+$${{ profile_name }} = {{ solution.profile.latex }}$$
+
+The coordinates ${{ coordinates }}$ range over the reals.
+{% if solution.get('shift') %}
+${{ solution.shift.latex }}\in\mathbb{R}$ is an arbitrary shift of the profile.
+{% endif %}
+{% include 'report/conditions.md.j2' %}
+{% include 'report/domain.md.j2' %}
+
+> Under the stated conditions, the residual of the original equation is identically zero.
+
+{% else %}
+The search returned no verified particular solutions.
+
+{% endfor %}

@@ -1,5 +1,6 @@
 {
   "equation": {
+    "name": "logistic-ode",
     "kind": "ode",
     "expression": "y2 + y1 - 2*y**2*(y-1)",
     "dependent": "y",

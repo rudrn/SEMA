@@ -3,18 +3,20 @@ from sema.tools.executor import BudgetExhausted, ToolExecutor
 from sema.tools.registry import schemas
 
 from .context import compact, context, prompt
+from .report_writer import reserved_tokens
 
 
 async def investigate(tools: ToolExecutor, provider: Provider) -> str:
     state, limits = tools.state, tools.limits
     definitions = schemas()
-    system_prompt = prompt()
+    system_prompt = prompt(tools)
     history = []
+    search_token_limit = limits.tokens - reserved_tokens(limits)
     for _ in range(limits.agent_steps):
         messages = context(tools, history, system_prompt)
         # Use input UTF-8 size as a conservative preflight and provider usage for accounting.
         remaining = (
-            limits.tokens
+            search_token_limit
             - state.tokens
             - len(compact([messages, definitions]).encode())
         )
@@ -33,7 +35,7 @@ async def investigate(tools: ToolExecutor, provider: Provider) -> str:
             model=state.model,
             finish_reason=response.finish_reason,
         )
-        if state.tokens >= limits.tokens or response.finish_reason == "length":
+        if state.tokens >= search_token_limit or response.finish_reason == "length":
             raise BudgetExhausted("tokens")
         if not response.tool_calls:
             return "agent_finished"

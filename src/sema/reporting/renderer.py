@@ -15,6 +15,11 @@ def _code(value: object) -> str:
     return f"{delimiter} {text} {delimiter}" if length > 1 else f"`{text}`"
 
 
+def _plain_prose(value: str) -> str:
+    text = " ".join(value.split())
+    return re.sub(r"([\\\x60*_[\]<>$!&|~#+=])", r"\\\1", text)
+
+
 def _table_math(tex: str) -> str:
     return "$" + tex.replace("|", r"\vert ") + "$"
 
@@ -76,6 +81,7 @@ def markdown(report: dict) -> str:
         coordinates=",".join(map(_symbol, equation["independent"])),
         assumptions=list(map(_code, equation["assumptions"])),
         code=_code,
+        plain_prose=_plain_prose,
         conditions=_conditions,
         symbol=_symbol,
         table_math=_table_math,

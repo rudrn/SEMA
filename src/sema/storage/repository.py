@@ -155,18 +155,16 @@ class SQLiteRepository:
                 raise RunConflict("the run is already terminal")
             return run_document(row)
 
-    def recover(self) -> None:
+    def recover(self) -> list[dict]:
         with self._write() as session:
-            for row in session.scalars(select(Run).where(Run.status == "running")):
+            interrupted = list(
+                session.scalars(select(Run).where(Run.status == "running"))
+            )
+            for row in interrupted:
                 self._terminate(
                     session, row, "interrupted", "previous_scheduler_stopped"
                 )
-
-    def finished_ids(self) -> list[str]:
-        with Session(self.engine) as session:
-            return list(
-                session.scalars(select(Run.id).where(Run.finished_at.is_not(None)))
-            )
+            return [run_document(row) for row in interrupted]
 
     def events(self, run_id: str, after: int, limit: int | None) -> list[dict]:
         with Session(self.engine) as session:

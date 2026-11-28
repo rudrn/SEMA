@@ -1,0 +1,12 @@
+{
+  "equation": {
+    "name": "quadratic-riccati-ode",
+    "kind": "ode",
+    "expression": "y1-y**2-2*y-3",
+    "dependent": "y",
+    "independent": ["z"]
+  },
+  "auxiliary_equations": ["riccati"],
+  "auxiliary_parameters": {"riccati": {"a": 1, "b": 2, "c": 3}},
+  "target_solution_types": ["nonconstant"]
+}

@@ -19,16 +19,16 @@ The chain rule gives the candidate's derivatives in the original coordinates.
 {% if residual and residual.text != proof.residual.text %}
 Substituting these expressions gives the residual
 
-$$\mathcal{R}(Q) = {{ residual.latex }}$$
+$$\mathcal{R} = {{ residual.latex }}$$
 
 {% endif %}
 {% if proof.get('coefficient_sums') %}
-Expand the residual and collect its coefficients by power of $Q$.
+Expand the residual and collect its coefficients in the reduced basis.
 
-| Power | Contributions to the coefficient | Sum |
+| Monomial | Contributions to the coefficient | Sum |
 | --- | --- | --- |
 {% for item in proof.coefficient_sums %}
-| $Q^{ {{- item.power -}} }$ | {{ conditions(item.terms, table=true) }} | {{ table_math(item.sum.latex) }} |
+| {{ table_math(item.monomial.latex if item.get('monomial') else 'Q^{' ~ item.power ~ '}') }} | {{ conditions(item.terms, table=true) }} | {{ table_math(item.sum.latex) }} |
 {% endfor %}
 
 {% endif %}

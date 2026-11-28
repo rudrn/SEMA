@@ -1,43 +1,83 @@
 {% set degree = hypothesis.degree %}
-{% set result = hypothesis.get('result', {}) %}
-### Hypothesis {{ hypothesis_number }}. Degree $N={{ degree }}$
+{% set attempt = hypothesis.get('result', {}) %}
+### Hypothesis {{ hypothesis_number }}. {{ hypothesis.auxiliary | capitalize }}, {{ 'degree' if hypothesis.auxiliary in ['logistic', 'riccati'] else 'weight' }} $N={{ degree }}$
+
+{% for result in attempt.get('components', [attempt]) %}
+{% if attempt.get('components') %}
+#### Component {{ loop.index }}
+{% endif %}
 
 {% if not result.get('ansatz') %}
-Computation result **{{ statuses.get(hypothesis.status, hypothesis.status) }}**.
+Computation result **{{ statuses.get(result.get('status', hypothesis.status), result.get('status', hypothesis.status)) }}**.
 
 {% if result.get('reason') %}
 {{ result.reason }}
 
 {% endif %}
 {% else %}
-$$F(Q) = {{ result.ansatz.latex }}$$
+{% if degree and result.get('defining_relation') %}
+Write $V=Q'$. The auxiliary relation is
+
+$${{ result.defining_relation.latex }}$$
+
+{% if result.get('auxiliary_conditions') %}
+Conditions for this auxiliary component {{ conditions(result.auxiliary_conditions) }}.
+{% endif %}
+{% if hypothesis.auxiliary == 'logistic' %}
+The phase profile is $Q(\xi)=1/(1+\exp(\xi-{{ evidence.get('shift_latex', 'c') }}))$.
+{% endif %}
+{% if result.get('velocity_derivative') is not none %}
+The phase derivative is $D=V\,\partial_Q+\tfrac12 P'(Q)\,\partial_V$, where $V^2=P(Q)$. Reduce each power of $V^2$ using the displayed relation.
+{% else %}
+The phase derivative is $D=V\,d/dQ$ with $V$ given by the displayed relation.
+{% endif %}
+{% elif degree %}
+Use the logistic function $Q(\xi)=1/(1+\exp(\xi-{{ evidence.get('shift_latex', 'c') }}))$ with $Q'=Q^2-Q$.
+{% endif %}
+
+$$F({{ 'Q,V' if result.get('velocity_derivative') is not none else 'Q' }}) = {{ result.ansatz.latex }}$$
+
+{% if result.get('family') == 'log_derivative' %}
+The basis is formed from powers of $Q'/Q$. Clear its denominator only on intervals where $Q\ne0$.
+{% elif result.get('basis') and hypothesis.auxiliary in ['jacobi', 'weierstrass'] %}
+| Basis monomial | Pole weight |
+| --- | ---: |
+{% for term in result.basis %}
+| {{ table_math(term.monomial.latex) }} | {{ term.weight }} |
+{% endfor %}
+
+{% endif %}
 
 {% if result.get('leading_condition') %}
-Condition for exact degree ${{ result.leading_condition.latex }}$.
+Condition for exact ansatz order ${{ result.leading_condition.latex }}$.
 
 {% elif degree %}
 Exact degree requires $a_{ {{- degree -}} }\ne 0$.
 
 {% endif %}
 {% if result.get('ansatz_derivatives') %}
-Apply the operator $D=(Q^2-Q)\,d/dQ$ repeatedly to $F$.
+Apply the phase derivative repeatedly to $F$.
 
 {% for derivative in result.ansatz_derivatives %}
 - $D^{ {{- loop.index -}} }F = {{ derivative.latex }}$
 {% endfor %}
 
 {% endif %}
-**Coefficient system.** Substitute into the ODE, collect equal powers of $Q$, and set each coefficient to zero.
+**Coefficient system.** Substitute into the ODE, reduce using the auxiliary relation, and set each coefficient in the resulting basis to zero.
 
-| Power | Coefficient equation |
+| Monomial | Coefficient equation |
 | --- | --- |
+{% for term in result.get('coefficient_terms', []) %}
+| {{ table_math(term.monomial.latex) }} | {{ table_math(term.value.latex ~ '=0') }} |
+{% else %}
 {% for coefficient in result.coefficient_system %}
 | $Q^{ {{- loop.revindex0 -}} }$ | {{ table_math(coefficient.latex ~ '=0') }} |
+{% endfor %}
 {% endfor %}
 
 {% if result.get('leading_contradiction') %}
 {% set obstruction = result.leading_contradiction %}
-The coefficient of $Q^{ {{- obstruction.power -}} }$ forces ${{ obstruction.implies.latex }}$. This contradicts the requirement for exact degree $N={{ degree }}$.
+The coefficient of ${{ obstruction.monomial.latex if obstruction.get('monomial') else 'Q^{' ~ obstruction.power ~ '}' }}$ forces ${{ obstruction.implies.latex }}$. This contradicts the requirement for exact degree $N={{ degree }}$.
 
 {% endif %}
 {% for solution in result.candidates %}
@@ -61,9 +101,18 @@ Final coefficients {{ conditions(solution.coefficient_relations) }}.
 Free coefficients {{ conditions(solution.free_coefficients) }}.
 
 {% endif %}
-$$F(Q)={{ solution.polynomial.latex }}$$
+$$F({{ 'Q,V' if result.get('velocity_derivative') is not none else 'Q' }})={{ solution.polynomial.latex }}$$
+
+{% if solution.verification.status == 'verified' %}
+{% if solution.get('auxiliary_profile') %}
+Restoring the phase in $Q$ gives ${{ solution.auxiliary_profile.latex }}$.
+
+{% endif %}
+$${{ profile_name }}={{ solution.profile.latex }}$$
+{% endif %}
 
 {% include 'report/conditions.md.j2' %}
+{% include 'report/domain.md.j2' %}
 {% include 'report/verification.md.j2' %}
 {% endfor %}
 {% set failures = grouped_failures(result.get('branch_failures', [])) %}
@@ -76,3 +125,5 @@ Other algebraic branches
 
 {% endif %}
 {% endif %}
+
+{% endfor %}

@@ -28,12 +28,18 @@ class ResearchState:
     agent_steps: int = 0
     tokens: int = 0
     model: str | None = None
+    report_narrative: dict = field(default_factory=dict)
 
     def snapshot(self) -> dict:
         return {
             "analysis": self.analysis,
             "hypotheses": list(self.hypotheses.values()),
             "solutions": list(self.solutions.values()),
+            **(
+                {"report_narrative": self.report_narrative}
+                if self.report_narrative
+                else {}
+            ),
             "usage": {
                 "tool_calls": self.tool_calls,
                 "agent_steps": self.agent_steps,
@@ -61,8 +67,15 @@ class ResearchState:
             verification = candidate["verification"]
             identity = fingerprint(
                 {
-                    "profile": candidate["profile"]["ast"]
+                    "profile": (
+                        candidate.get("canonical_profile") or candidate["profile"]
+                    )["ast"]
                     or candidate["profile"]["text"],
+                    "interval": candidate.get("interval"),
+                    "exclusions": sorted(
+                        item["text"]
+                        for item in candidate.get("coordinate_exclusions", [])
+                    ),
                     "relations": candidate["parameter_relations"],
                     "conditions": sorted(
                         item["text"] for item in verification["conditions"]
@@ -71,7 +84,8 @@ class ResearchState:
             )[:24]
             status = verification["status"]
             item = {"id": identity, "hypothesis_id": hypothesis_id, **candidate}
-            self.candidates[identity] = item
+            if identity not in self.solutions:
+                self.candidates[identity] = item
             if status == "verified":
                 self.solutions.setdefault(identity, item)
             summary.append(

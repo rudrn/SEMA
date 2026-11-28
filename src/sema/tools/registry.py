@@ -1,8 +1,8 @@
-from typing import Annotated, Literal
+from typing import Annotated
 
 from pydantic import Field
 
-from sema.application.contracts import DTO
+from sema.application.contracts import DTO, AnsatzFamily, AuxiliaryId
 
 
 class Empty(DTO):
@@ -10,7 +10,8 @@ class Empty(DTO):
 
 
 class SolveArgs(DTO):
-    auxiliary: Literal["logistic"] = "logistic"
+    auxiliary: AuxiliaryId = "logistic"
+    family: AnsatzFamily = "polynomial"
     degree: Annotated[int, Field(strict=True, ge=0, le=8)]
 
 
@@ -25,15 +26,15 @@ TOOLS = {
     ),
     "find_dominant_balance": (
         Empty,
-        "Get possible pole balances and compatible logistic degrees.",
+        "Get possible pole balances and compatible integer pole weights.",
     ),
     "list_simplest_equations": (
         Empty,
-        "List available simplest equations and their pole orders.",
+        "List enabled simplest equations, parameters, and supported ansatz weights.",
     ),
     "solve_with_ansatz": (
         SolveArgs,
-        "Solve and verify a logistic polynomial of exact degree N. "
+        "Solve and verify an ansatz of exact weight N in the selected auxiliary equation and family. "
         "Use degree 0 for constants.",
     ),
     "verify_solution": (

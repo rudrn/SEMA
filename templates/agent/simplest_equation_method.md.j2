@@ -1,0 +1,33 @@
+## Simplest-equation method
+
+1. Work with the profile equation from the initial analysis. For a PDE, SEMA has already applied the requested traveling-wave phase; for an ODE, use its original coordinate. The balance substitutes Y ~ A s^(-p) and requires at least two active terms at the lowest exponent. Keep every plausible pole order and its parameter conditions.
+2. Start with an untried catalog entry and family whose allowed weight N matches p. N is the maximum pole weight in the ansatz, so check the catalog weights rather than counting powers of Q. Call find_dominant_balance only if you need amplitudes or branch conditions missing from the context. A fractional p cannot be rounded into a matching weight. If no match is available and a trial is worthwhile, try a small number of allowed weights as exploratory hypotheses. Use degree 0 once if constants were requested.
+3. Call solve_with_ansatz with the chosen auxiliary, family and degree. An exact positive weight requires at least one coefficient at that weight to be nonzero. The tool differentiates using the auxiliary law, substitutes into the profile equation, and sets the coefficients of the reduced expression to zero. It solves for the ansatz coefficients and the parameters authorized in solve_for, retains branch and domain conditions, and checks the reconstructed profile in the original coordinates.
+
+### Enabled auxiliary equations
+
+{% if 'logistic' in auxiliaries %}
+- logistic: Q' = Q^2 - Q and Q has pole weight 1. {% if 'polynomial' in families %}For a matched balance p, the polynomial ansatz has degree N = p.{% endif %}
+{% endif %}
+{% if 'riccati' in auxiliaries %}
+- riccati: Q' = aQ^2 + bQ + c, with nominal weight 1 for Q. The discriminant b^2 - 4ac and the case a = 0 determine distinct real branches. Default coefficients (a, b, c) are (-1, 0, 1).
+{% endif %}
+{% if 'jacobi' in auxiliaries %}
+- jacobi: V = Q', V^2 = P(Q), where P is quartic or degenerate. Q and V have weights 1 and 2. The default sn parameter is m = 1/2. The cases m = 0 and m = 1 give trigonometric and hyperbolic laws.
+{% endif %}
+{% if 'weierstrass' in auxiliaries %}
+- weierstrass: V = Q', V^2 = 4Q^3 - g2 Q - g3. Q and V have weights 2 and 3. Repeated roots give degenerate branches. Default invariants (g2, g3) are (4, 0). {% if 'polynomial' in families %}Weights for polynomial terms start at 2; odd weights start at 3 through terms containing V.{% endif %}
+{% endif %}
+{% if 'polynomial' in families and ('jacobi' in auxiliaries or 'weierstrass' in auxiliaries) %}
+- The elliptic polynomial basis uses Q^j and Q^j V. The tool reduces V^2 by the auxiliary relation and handles degenerate components.
+{% endif %}
+{% if 'log_derivative' in families %}
+- The log_derivative family uses powers of Q'/Q and requires Q != 0 on the solution interval. Its weights are listed separately in the catalog.
+{% endif %}
+
+### Interpret the result and stop
+
+- verified means the solver has already established the original-equation identity. Use verify_solution only to read a specific proof detail. It returns the stored check.
+- inconsistent rules out the tested coefficient system in its recorded branches. inconclusive leaves branches or verification unresolved. timeout and unsupported describe limits of the attempt. When useful, choose a materially different allowed hypothesis and keep earlier conditions and results.
+- Treat these as particular solutions. If an attempted search is empty, report the scope of that search. Published changes of variables and mixed ansatz families require tool support; use the reductions and families enabled for this run.
+- Once all requested solution types have been addressed, continue only for a distinct untried hypothesis supported by the balance. If a target is unresolved and no useful allowed hypothesis remains, end with the evidence you have. Call finish_research on its own. Reuse the catalog, attempted hypotheses and verified counts already in context.

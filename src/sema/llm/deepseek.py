@@ -66,7 +66,7 @@ class DeepSeek:
                     json={
                         "model": self.model,
                         "messages": messages,
-                        "tools": tools,
+                        **({"tools": tools} if tools else {}),
                         **self._reasoning_options,
                         "max_tokens": max_tokens,
                     },

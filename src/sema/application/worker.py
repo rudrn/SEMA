@@ -10,10 +10,10 @@ from sema.application.contracts import EquationSpec
 from sema.mathematics.balance import dominant_balances
 from sema.mathematics.equation import InvalidEquation, UnsupportedMath
 from sema.mathematics.exposition import equation_evidence
-from sema.mathematics.parser import parse_equation
+from sema.mathematics.parser import parse_equation, parse_scalars
 from sema.mathematics.reduction import reduce
 from sema.mathematics.search import solve_ansatz
-from sema.mathematics.simplest_equations import REGISTRY
+from sema.mathematics.simplest_equations import configure
 from sema.utils.serialization import math_json
 
 MAX_OUTPUT = 2_000_000
@@ -44,6 +44,7 @@ def execute(payload: dict) -> dict:
             "order": len(jets) - 1,
             "conditions": equation.conditions,
             "balances": [asdict(item) for item in balances],
+            "pole_orders": orders,
             "logistic_degrees": orders,
             "diagnostic": None
             if orders
@@ -51,8 +52,41 @@ def execute(payload: dict) -> dict:
             "diagnostic_code": None if orders else "unsupported_balance",
         }
     if payload["action"] == "solve" and 0 <= payload["degree"] <= 8:
-        return solve_ansatz(
-            equation, REGISTRY[payload["auxiliary"]], payload["degree"], spec.solve_for
+        parameters, conditions = parse_scalars(
+            payload.get("auxiliary_parameters", {}), equation.parameters
+        )
+        family = payload.get("family", "polynomial")
+        results = [
+            solve_ansatz(
+                equation,
+                auxiliary,
+                payload["degree"],
+                spec.solve_for,
+                family,
+                conditions,
+            )
+            for auxiliary in configure(payload["auxiliary"], parameters)
+        ]
+        return (
+            results[0]
+            if len(results) == 1
+            else {
+                "status": "verified"
+                if any(result["status"] == "verified" for result in results)
+                else "inconclusive"
+                if any(result["status"] == "inconclusive" for result in results)
+                else results[0]["status"],
+                "components": results,
+                "candidates": [
+                    item for result in results for item in result.get("candidates", [])
+                ],
+                "inconsistent_branches": sum(
+                    result.get("inconsistent_branches", 0) for result in results
+                ),
+                "unresolved_branches": sum(
+                    result.get("unresolved_branches", 0) for result in results
+                ),
+            }
         )
     raise ValueError("unknown worker action")
 

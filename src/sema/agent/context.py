@@ -1,4 +1,5 @@
 import json
+from collections import Counter
 
 from sema.templating import templates
 from sema.tools.executor import ToolExecutor
@@ -10,8 +11,11 @@ def compact(value: object) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
-def prompt() -> str:
-    return templates.get_template("agent/researcher.md.j2").render()
+def prompt(tools: ToolExecutor) -> str:
+    return templates.get_template("agent/researcher.md.j2").render(
+        auxiliaries=tools.request.auxiliary_equations,
+        families=tools.request.ansatz_families,
+    )
 
 
 def context(tools: ToolExecutor, history: list[dict], system_prompt: str) -> list[dict]:
@@ -31,13 +35,25 @@ def context(tools: ToolExecutor, history: list[dict], system_prompt: str) -> lis
         "equation": equation,
         "targets": tools.request.target_solution_types,
         "max_degree": tools.limits.max_degree,
-        "logistic_degrees": analysis.get("logistic_degrees", []),
+        "pole_orders": analysis.get(
+            "pole_orders", analysis.get("logistic_degrees", [])
+        ),
+        "available_auxiliaries": tools.catalog(),
         "analysis_status": analysis["status"],
         "hypotheses": [
-            [item["id"], item["degree"], item["status"]]
+            [
+                item["id"],
+                item["auxiliary"],
+                item.get("family", "polynomial"),
+                item["degree"],
+                item["status"],
+            ]
             for item in state.hypotheses.values()
         ],
         "verified": list(state.solutions)[:24],
+        "verified_counts": dict(
+            Counter(item["type"] for item in state.solutions.values())
+        ),
         "remaining_steps": tools.limits.agent_steps - state.agent_steps,
         "remaining_tools": tools.limits.tool_calls - state.tool_calls,
     }

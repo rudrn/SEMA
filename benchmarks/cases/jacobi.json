@@ -1,0 +1,12 @@
+{
+  "equation": {
+    "name": "cubic-oscillator",
+    "kind": "ode",
+    "expression": "y2-y**3+3*y/2",
+    "dependent": "y",
+    "independent": ["z"]
+  },
+  "auxiliary_equations": ["jacobi"],
+  "auxiliary_parameters": {"jacobi": {"m": "1/2"}},
+  "target_solution_types": ["nonconstant"]
+}

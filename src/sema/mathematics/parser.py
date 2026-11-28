@@ -133,6 +133,17 @@ class Arithmetic:
         raise InvalidEquation("assumptions must compare two parameter expressions")
 
 
+def parse_scalars(
+    values: dict[str, str], parameters: dict[str, sp.Symbol]
+) -> tuple[dict[str, sp.Expr], tuple[sp.Basic, ...]]:
+    arithmetic = Arithmetic(parameters, {})
+    result = {
+        name: arithmetic.expression(_tree(value), radicals=True)[0]
+        for name, value in values.items()
+    }
+    return result, tuple(arithmetic.conditions)
+
+
 def parse_equation(
     expression: str,
     dependent: str,

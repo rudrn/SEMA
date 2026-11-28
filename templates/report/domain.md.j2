@@ -1,0 +1,18 @@
+{% if solution.get('coordinate_exclusions') %}
+The profile holds on connected open sets satisfying {% for value in solution.coordinate_exclusions %}${{ value.latex }}\ne 0${{ ', ' if not loop.last }}{% endfor %}.
+{% endif %}
+{% if solution.get('interval') == 'weierstrass' %}
+Use any real interval on which the displayed Weierstrass function is finite. The branch satisfies $\wp(s;g_2,g_3)\sim s^{-2}$ near $s=0$.
+{% endif %}
+{% if solution.get('implicit_auxiliary') %}
+{% set auxiliary = solution.implicit_auxiliary %}
+The function $\mathcal Q$ is defined locally by the following initial-value problem.
+
+$$P(Q)={{ auxiliary.polynomial.latex }}, \qquad
+ \mathcal Q(0)={{ auxiliary.initial_value.latex }}, \qquad
+ \mathcal Q'(0)={{ auxiliary.initial_velocity.latex }}$$
+
+$$\mathcal Q''(s)=\frac12 P'(\mathcal Q(s)), \qquad \mathcal Q'(s)^2=P(\mathcal Q(s))$$
+
+The initial velocity fixes the branch. The profile holds on its real interval of continuation subject to the stated coordinate restrictions.
+{% endif %}

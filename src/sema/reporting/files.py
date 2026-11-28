@@ -1,4 +1,8 @@
+import hashlib
+import json
 import os
+import re
+import unicodedata
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Literal
@@ -9,9 +13,32 @@ from .renderer import markdown
 
 
 def report_path(
-    directory: Path, run_id: str, extension: Literal["md", "pdf"] = "md"
+    directory: Path, report: dict, extension: Literal["md", "pdf"] = "md"
 ) -> Path:
-    return directory / f"{UUID(run_id)}.{extension}"
+    equation = report["input"]["equation"]
+    expression = "".join(equation["expression"].split())
+    identity = [
+        equation["kind"],
+        equation["dependent"],
+        equation["independent"],
+        expression,
+    ]
+    encoded = json.dumps(identity, ensure_ascii=False, separators=(",", ":")).encode()
+    digest = hashlib.sha256(encoded).hexdigest()[:12]
+    label = _slug(equation.get("name") or "")
+    if not label:
+        operators = str.maketrans(
+            {"+": " plus ", "-": " minus ", "/": " over ", "*": " "}
+        )
+        readable = expression.replace("**", " pow ").translate(operators)
+        label = _slug(f"{equation['kind']}-{readable}")
+    run_id = UUID(report["id"])
+    return directory / f"{label}--{digest}" / f"{label}--{run_id}.{extension}"
+
+
+def _slug(label: str) -> str:
+    normalized = unicodedata.normalize("NFKC", label).casefold()
+    return re.sub(r"[\W_]+", "-", normalized).strip("-")[:48].rstrip("-")
 
 
 def _publish(target: Path, content: bytes) -> None:
@@ -32,10 +59,10 @@ def _publish(target: Path, content: bytes) -> None:
 
 
 def save_reports(directory: Path, report: dict) -> None:
-    source = report_path(directory, report["id"])
+    source = report_path(directory, report)
     if not source.is_file():
         _publish(source, markdown(report).encode("utf-8"))
-    target = report_path(directory, report["id"], "pdf")
+    target = source.with_suffix(".pdf")
     if not target.is_file():
         with source.open("rb") as stream:
             content = stream.read(MAX_MARKDOWN_BYTES + 1)

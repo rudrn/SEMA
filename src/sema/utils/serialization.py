@@ -5,6 +5,15 @@ from typing import Any
 
 import sympy as sp
 
+from sema.mathematics.simplest_equations.elliptic import (
+    JacobiSN,
+    JacobiSNPrime,
+    QuarticQ,
+    QuarticQPrime,
+    WeierstrassP,
+    WeierstrassPPrime,
+)
+
 _OPERATIONS = {
     cls.__name__: cls
     for cls in (
@@ -16,6 +25,18 @@ _OPERATIONS = {
         sp.Abs,
         sp.sin,
         sp.cos,
+        sp.acos,
+        sp.sinh,
+        sp.cosh,
+        sp.tanh,
+        sp.coth,
+        sp.tan,
+        JacobiSN,
+        JacobiSNPrime,
+        QuarticQ,
+        QuarticQPrime,
+        WeierstrassP,
+        WeierstrassPPrime,
         sp.atan2,
         sp.re,
         sp.im,

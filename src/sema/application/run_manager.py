@@ -62,8 +62,8 @@ class RunManager:
     async def start(self) -> None:
         if self._scheduler is not None:
             raise RuntimeError("run manager already started")
-        await self.db(self.repository.recover)
-        await self._backfill_reports()
+        for row in await self.db(self.repository.recover):
+            await self._save_report(row)
         self._closing = False
         self._scheduler = asyncio.create_task(self._schedule())
         self._wake.set()
@@ -199,19 +199,13 @@ class RunManager:
 
     async def pdf_report(self, row: dict) -> Path | None:
         await self._save_report(row)
-        path = report_path(self.settings.reports_dir, row["id"], "pdf")
+        path = report_path(self.settings.reports_dir, row, "pdf")
         return path if path.is_file() else None
-
-    def _has_reports(self, run_id: str) -> bool:
-        directory = self.settings.reports_dir
-        return (
-            report_path(directory, run_id).is_file()
-            and report_path(directory, run_id, "pdf").is_file()
-        )
 
     async def _save_report(self, row: dict) -> None:
         async with self._reports:
-            if self._has_reports(row["id"]):
+            source = report_path(self.settings.reports_dir, row)
+            if source.is_file() and source.with_suffix(".pdf").is_file():
                 return
             report = await self.report_document(row)
             try:
@@ -220,10 +214,3 @@ class RunManager:
                 logger.warning(
                     "Could not export report for run %s: %s", row["id"], error
                 )
-
-    async def _backfill_reports(self) -> None:
-        for run_id in await self.db(self.repository.finished_ids):
-            if not self._has_reports(run_id):
-                row = await self.db(self.repository.get, run_id)
-                if row is not None:
-                    await self._save_report(row)

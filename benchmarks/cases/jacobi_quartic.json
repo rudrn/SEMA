@@ -1,0 +1,12 @@
+{
+  "equation": {
+    "name": "quartic-oscillator",
+    "kind": "ode",
+    "expression": "y2-2*y**3",
+    "dependent": "y",
+    "independent": ["z"]
+  },
+  "auxiliary_equations": ["jacobi"],
+  "auxiliary_parameters": {"jacobi": {"quartic": [1, 0, 0, 0, 1]}},
+  "target_solution_types": ["nonconstant"]
+}

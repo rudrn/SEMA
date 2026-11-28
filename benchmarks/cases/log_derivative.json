@@ -1,0 +1,13 @@
+{
+  "equation": {
+    "name": "quadratic-growth-ode",
+    "kind": "ode",
+    "expression": "y1-y**2",
+    "dependent": "y",
+    "independent": ["z"]
+  },
+  "auxiliary_equations": ["weierstrass"],
+  "auxiliary_parameters": {"weierstrass": {"g2": 0, "g3": 0}},
+  "ansatz_families": ["log_derivative"],
+  "target_solution_types": ["nonconstant"]
+}

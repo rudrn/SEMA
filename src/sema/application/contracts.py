@@ -1,10 +1,11 @@
 import keyword
 from typing import Annotated, Literal, Self
 
+import sympy as sp
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from sema.mathematics.equation import InvalidEquation
-from sema.mathematics.parser import MAX_TEXT, parse_equation
+from sema.mathematics.parser import MAX_TEXT, parse_equation, parse_scalars
 
 Name = Annotated[str, Field(pattern=r"^[a-zA-Z][a-zA-Z0-9_]{0,23}$")]
 Formula = Annotated[str, Field(min_length=1, max_length=MAX_TEXT)]
@@ -19,6 +20,8 @@ RunStatus = Literal[
     "interrupted",
 ]
 ACTIVE = ("pending", "running")
+AuxiliaryId = Literal["logistic", "riccati", "jacobi", "weierstrass"]
+AnsatzFamily = Literal["polynomial", "log_derivative"]
 
 
 class DTO(BaseModel):
@@ -32,6 +35,7 @@ class TravelingWave(DTO):
 
 class EquationSpec(DTO):
     kind: Literal["ode", "pde"]
+    name: str | None = Field(default=None, min_length=1, max_length=80)
     expression: Formula
     dependent: Name
     independent: list[Name] = Field(min_length=1, max_length=2)
@@ -85,6 +89,46 @@ class SearchBudget(DTO):
     max_degree: int | None = Field(default=None, ge=1)
 
 
+class RiccatiParameters(DTO):
+    a: Scalar = -1
+    b: Scalar = 0
+    c: Scalar = 1
+
+
+class JacobiParameters(DTO):
+    m: Scalar | None = None
+    quartic: list[Scalar] | None = Field(default=None, min_length=5, max_length=5)
+
+    @model_validator(mode="after")
+    def validate_parameters(self) -> Self:
+        if self.m is not None and self.quartic is not None:
+            raise ValueError("provide either m or quartic")
+        return self
+
+
+class WeierstrassParameters(DTO):
+    g2: Scalar = 4
+    g3: Scalar = 0
+
+
+class AuxiliaryParameters(DTO):
+    riccati: RiccatiParameters | None = None
+    jacobi: JacobiParameters | None = None
+    weierstrass: WeierstrassParameters | None = None
+
+    def scalars(self) -> dict[str, dict[str, str]]:
+        config = self.model_dump(exclude_none=True)
+        jacobi = config.get("jacobi", {})
+        if "quartic" in jacobi:
+            config["jacobi"] = {
+                f"p{i}": value for i, value in enumerate(jacobi["quartic"])
+            }
+        return {
+            name: {key: str(value) for key, value in parameters.items()}
+            for name, parameters in config.items()
+        }
+
+
 class ResearchRequest(DTO):
     schema_version: Literal[1] = 1
     equation: EquationSpec
@@ -93,3 +137,30 @@ class ResearchRequest(DTO):
     target_solution_types: list[Literal["nonconstant", "constant"]] = Field(
         default_factory=lambda: ["nonconstant", "constant"], min_length=1, max_length=2
     )
+
+    auxiliary_equations: list[AuxiliaryId] = Field(
+        default_factory=lambda: ["logistic"], min_length=1, max_length=4
+    )
+    ansatz_families: list[AnsatzFamily] = Field(
+        default_factory=lambda: ["polynomial"], min_length=1, max_length=2
+    )
+    auxiliary_parameters: AuxiliaryParameters = Field(
+        default_factory=AuxiliaryParameters
+    )
+
+    @model_validator(mode="after")
+    def validate_catalog(self) -> Self:
+        if len(set(self.auxiliary_equations)) != len(self.auxiliary_equations):
+            raise ValueError("auxiliary_equations must be distinct")
+        if len(set(self.ansatz_families)) != len(self.ansatz_families):
+            raise ValueError("ansatz_families must be distinct")
+        symbols = {
+            name: sp.Symbol(name, real=True) for name in self.equation.parameters
+        }
+        for name, scalars in self.auxiliary_parameters.scalars().items():
+            if name not in self.auxiliary_equations:
+                raise ValueError(
+                    "auxiliary parameters require an enabled simplest equation"
+                )
+            parse_scalars(scalars, symbols)
+        return self

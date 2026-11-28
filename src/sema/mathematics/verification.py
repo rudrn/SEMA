@@ -17,25 +17,31 @@ class Verification:
     reason: str
     substituted_residual: sp.Expr | None = None
     substitutions: tuple[tuple[MultiIndex, sp.Expr], ...] = ()
-    coefficient_sums: tuple[tuple[int, tuple[sp.Expr, ...], sp.Expr], ...] = ()
+    coefficient_sums: tuple[tuple[sp.Expr, tuple[sp.Expr, ...], sp.Expr], ...] = ()
+    reduced_residual: sp.Expr | None = None
 
 
 def _coefficient_sums(
-    residual: sp.Expr | None,
-) -> tuple[tuple[int, tuple[sp.Expr, ...], sp.Expr], ...]:
-    if residual is None or not residual.is_Add:
+    residual: sp.Expr | None, auxiliary: AuxiliaryEquation
+) -> tuple[tuple[sp.Expr, tuple[sp.Expr, ...], sp.Expr], ...]:
+    if (
+        residual is None
+        or not residual.is_Add
+        or not residual.is_polynomial(*auxiliary.variables)
+    ):
         return ()
-    contributions: dict[int, list[sp.Expr]] = {}
-    try:
-        for term in sp.Add.make_args(residual):
-            for (power,), value in sp.Poly(term, Q).terms():
-                if value != 0:
-                    contributions.setdefault(power, []).append(value)
-    except sp.PolynomialError:
-        return ()
+    contributions: dict[sp.Expr, list[sp.Expr]] = {}
+    for term in sp.Add.make_args(residual):
+        for monomial, value in auxiliary.coefficient_terms(term):
+            if value != 0:
+                contributions.setdefault(monomial, []).append(value)
     return tuple(
-        (power, tuple(values), sp.cancel(sp.Add(*values)))
-        for power, values in sorted(contributions.items(), reverse=True)
+        (monomial, tuple(values), sp.cancel(sp.Add(*values)))
+        for monomial, values in sorted(
+            contributions.items(),
+            key=lambda item: sp.default_sort_key(item[0]),
+            reverse=True,
+        )
     )[:12]
 
 
@@ -45,17 +51,36 @@ def verify(
     auxiliary: AuxiliaryEquation,
     values: dict[sp.Symbol, sp.Expr],
     conditions: Conditions = (),
+    *,
+    nonconstant: bool = False,
 ) -> Verification:
     phase = equation.phase.subs(values, simultaneous=True)
     profile = polynomial.subs(values, simultaneous=True)
+    # The only coordinate-dependent denominator permitted in the ansatz is Q.
+    # Its exclusion is recorded on the realized profile, outside parameter conditions.
     conditions = conditions_unique(
         specialize(equation.conditions, values),
         specialize(conditions, values),
         denominators(phase),
-        denominators(profile),
+        tuple(item for item in denominators(profile) if not item.has(Q)),
     )
-    # The displayed profile is the composition F(Q(phase)). Differentiate it
-    # using Q' and the derivatives of the restored phase in each original coordinate.
+    if nonconstant:
+        derivative = auxiliary.derivative(profile)
+        conditions = conditions_unique(
+            conditions,
+            (
+                sp.Or(
+                    *(
+                        sp.Ne(coefficient, 0)
+                        for _, coefficient in auxiliary.coefficient_terms(derivative)
+                    )
+                ),
+            ),
+        )
+    if contradicts(conditions):
+        return Verification(
+            "rejected", sp.S.Zero, conditions, "incompatible or undefined branch"
+        )
     replacements = {}
     for jet, index in equation.jets.items():
         derivative = profile
@@ -68,15 +93,18 @@ def verify(
     residual = original.xreplace(replacements)
     bounded(residual)
     substituted_residual = residual if sp.count_ops(residual) <= 100 else None
-    conditions = conditions_unique(conditions, denominators(residual))
-    residual = sp.cancel(residual)
+    conditions = conditions_unique(
+        conditions, tuple(item for item in denominators(residual) if not item.has(Q))
+    )
+    residual = auxiliary.normal_form(residual)
     if contradicts(conditions) or residual.has(sp.zoo, sp.nan, sp.oo, -sp.oo):
         return Verification(
             "rejected", residual, conditions, "incompatible or undefined branch"
         )
     if not zero_under(residual, conditions):
-        coefficients = sp.Poly(residual.as_numer_denom()[0], Q).coeffs()
-        if any(item.is_zero is False for item in coefficients):
+        if any(
+            value.is_zero is False for _, value in auxiliary.coefficient_terms(residual)
+        ):
             return Verification(
                 "rejected", residual, conditions, "nonzero original residual"
             )
@@ -94,7 +122,9 @@ def verify(
         "verified",
         sp.S.Zero,
         conditions,
-        "original residual vanishes by the logistic identity",
+        "original residual vanishes by the logistic identity"
+        if auxiliary.id == "logistic"
+        else "original residual vanishes under the auxiliary relation",
         substituted_residual,
         tuple(
             (index, sp.expand(replacements[jet]))
@@ -103,5 +133,6 @@ def verify(
             )
             if any(index) and sp.count_ops(replacements[jet]) <= 60
         )[:12],
-        _coefficient_sums(substituted_residual),
+        _coefficient_sums(substituted_residual, auxiliary),
+        residual if sp.count_ops(residual) <= 100 else None,
     )

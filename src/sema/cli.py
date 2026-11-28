@@ -68,7 +68,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 2
     if options.format == "pdf":
-        path = report_path(settings.reports_dir, result["id"], "pdf")
+        path = report_path(settings.reports_dir, result, "pdf")
         if not path.is_file():
             print("SEMA — PDF export is unavailable", file=sys.stderr)
             return 1

@@ -113,6 +113,18 @@ def test_fake_harness_deduplicates_recovers_and_uses_only_proofs():
             StructuredResponse(
                 content="An incorrect claim about the solutions.", tokens=45
             ),
+            StructuredResponse(
+                content=json.dumps(
+                    {
+                        "reduction": "The traveling wave gives a profile equation.",
+                        "balance": "The leading pole order is two.",
+                        "method": "The coefficient system is solved for a logistic polynomial.",
+                        "outcome": "The verified formulas are listed below.",
+                    }
+                ),
+                tokens=200,
+                model="fake-writer",
+            ),
         ]
     )
     events = []
@@ -137,7 +149,7 @@ def test_fake_harness_deduplicates_recovers_and_uses_only_proofs():
     assert state["usage"] == {
         "agent_steps": 3,
         "tool_calls": 7,
-        "tokens": 229,
+        "tokens": 429,
         "model": "fake-model",
     }
     assert [
@@ -151,6 +163,20 @@ def test_fake_harness_deduplicates_recovers_and_uses_only_proofs():
         "a",
         "b",
     ]
+    first_messages, _, _ = provider.requests[0]
+    guide = first_messages[0]["content"]
+    assert first_messages[0]["role"] == "system"
+    assert "Q' = Q^2 - Q" in guide
+    assert "A fractional p cannot be rounded" in guide
+    assert "weierstrass:" not in guide
+    assert "log_derivative family uses" not in guide
+    writer_messages, writer_tools, _ = provider.requests[-1]
+    assert writer_tools == []
+    assert "incorrect claim" not in writer_messages[1]["content"]
+    evidence = json.loads(writer_messages[1]["content"])
+    assert evidence["verified_counts"] == {"constant": 2, "nonconstant": 1}
+    assert state["report_narrative"]["status"] == "written"
+    assert state["report_narrative"]["model"] == "fake-writer"
 
 
 def test_agent_budget_and_missing_configuration():

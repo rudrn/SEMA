@@ -1,0 +1,13 @@
+{
+  "equation": {
+    "name": "korteweg-de-vries",
+    "kind": "pde",
+    "expression": "ut+6*u*ux+uxxx",
+    "dependent": "u",
+    "independent": ["x", "t"],
+    "traveling_wave": {"k": 1, "omega": -6}
+  },
+  "auxiliary_equations": ["weierstrass"],
+  "auxiliary_parameters": {"weierstrass": {"g2": 4, "g3": 0}},
+  "target_solution_types": ["nonconstant"]
+}

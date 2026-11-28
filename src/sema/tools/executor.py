@@ -27,7 +27,34 @@ class ToolExecutor:
         self.limits = limits
         self.state = state
         self.math = math
-        self.equation = request.equation.model_dump(mode="json")
+        self.equation = request.equation.model_dump(mode="json", exclude={"name"})
+        self.auxiliary_parameters = request.auxiliary_parameters.scalars()
+
+    def catalog(self) -> list[dict]:
+        return [
+            {
+                "id": name,
+                "pole_order": REGISTRY[name].pole_order,
+                "velocity_weight": REGISTRY[name].velocity_weight,
+                "parameters": {
+                    key: value[:120]
+                    for key, value in self.auxiliary_parameters.get(name, {}).items()
+                },
+                "parameter_previews": any(
+                    len(value) > 120
+                    for value in self.auxiliary_parameters.get(name, {}).values()
+                ),
+                "weights": {
+                    family: [
+                        degree
+                        for degree in range(1, self.limits.max_degree + 1)
+                        if REGISTRY[name].basis(degree, family)[-1][1] == degree
+                    ]
+                    for family in self.request.ansatz_families
+                },
+            }
+            for name in self.request.auxiliary_equations
+        ]
 
     async def analyze(self) -> None:
         self.state.analysis = await self.math(
@@ -72,6 +99,9 @@ class ToolExecutor:
                 return {
                     "status": data["status"],
                     "degrees": data.get("logistic_degrees", []),
+                    "pole_orders": data.get(
+                        "pole_orders", data.get("logistic_degrees", [])
+                    ),
                     "balances": [
                         {
                             "pole_order": balance["pole_order"]["text"],
@@ -87,10 +117,7 @@ class ToolExecutor:
             case "list_simplest_equations", _:
                 return {
                     "status": "ok",
-                    "equations": [
-                        {"id": item.id, "pole_order": item.pole_order}
-                        for item in REGISTRY.values()
-                    ],
+                    "equations": self.catalog(),
                 }
             case "list_hypotheses", _:
                 return {
@@ -99,6 +126,8 @@ class ToolExecutor:
                         {
                             "id": item["id"],
                             "degree": item["degree"],
+                            "auxiliary": item["auxiliary"],
+                            "family": item.get("family", "polynomial"),
                             "status": item["status"],
                         }
                         for item in self.state.hypotheses.values()
@@ -116,22 +145,40 @@ class ToolExecutor:
                 }
             case "finish_research", _:
                 return {"status": "finished"}
-            case "solve_with_ansatz", SolveArgs(auxiliary=auxiliary, degree=degree):
+            case "solve_with_ansatz", SolveArgs(
+                auxiliary=auxiliary, degree=degree, family=family
+            ):
                 if degree > self.limits.max_degree:
                     return await self._error(name, "degree_exceeds_budget")
                 target = "nonconstant" if degree else "constant"
                 if target not in self.request.target_solution_types:
                     return await self._error(name, "solution_type_excluded")
-                return await self._solve(auxiliary, degree)
+                if auxiliary not in self.request.auxiliary_equations:
+                    return await self._error(name, "auxiliary_excluded")
+                if family not in self.request.ansatz_families:
+                    return await self._error(name, "ansatz_family_excluded")
+                if degree and degree not in next(
+                    item["weights"][family]
+                    for item in self.catalog()
+                    if item["id"] == auxiliary
+                ):
+                    return await self._error(name, "unsupported_ansatz_weight")
+                return await self._solve(auxiliary, degree, family)
         raise RuntimeError("tool registry and dispatcher disagree")
 
-    async def _solve(self, auxiliary: str, degree: int) -> dict:
+    async def _solve(self, auxiliary: str, degree: int, family: str) -> dict:
         hypothesis = {
             "auxiliary": auxiliary,
             "degree": degree,
             "parent_id": None,
             "transformations": [],
         }
+        if degree == 0:
+            # A scalar constant has no auxiliary phase or domain.
+            hypothesis["auxiliary"] = auxiliary = "logistic"
+            family = "polynomial"
+        if family != "polynomial":
+            hypothesis["family"] = family
         identity = fingerprint(hypothesis)[:24]
         if identity in self.state.hypotheses:
             await self.state.event("hypothesis_duplicate", id=identity)
@@ -139,7 +186,11 @@ class ToolExecutor:
         hypothesis.update(id=identity, status="running")
         self.state.hypotheses[identity] = hypothesis
         await self.state.event(
-            "hypothesis_started", id=identity, auxiliary=auxiliary, degree=degree
+            "hypothesis_started",
+            id=identity,
+            auxiliary=auxiliary,
+            degree=degree,
+            family=family,
         )
         result = await self.math(
             {
@@ -147,6 +198,8 @@ class ToolExecutor:
                 "equation": self.equation,
                 "auxiliary": auxiliary,
                 "degree": degree,
+                "family": family,
+                "auxiliary_parameters": self.auxiliary_parameters.get(auxiliary, {}),
             },
             self.limits.tool_seconds,
         )

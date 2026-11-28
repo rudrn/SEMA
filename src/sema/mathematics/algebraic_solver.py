@@ -13,7 +13,7 @@ MAX_BRANCHES = 96
 
 @dataclass(frozen=True)
 class EliminationStep:
-    kind: Literal["factor", "linear", "zero_pivot", "nonlinear", "leading"]
+    kind: Literal["factor", "linear", "zero_pivot", "nonlinear", "leading", "groebner"]
     equation: sp.Expr | None
     relations: Conditions
 
@@ -211,13 +211,37 @@ def _split_nonlinear_leading(branch: Branch) -> list[Branch]:
     return []
 
 
+def _compact_rational_system(branch: Branch) -> Branch:
+    if not (3 <= len(branch.unknowns) <= 5 and 7 <= len(branch.equations) <= 24):
+        return branch
+    try:
+        polynomials = [
+            sp.Poly(expression, *branch.unknowns, domain=sp.QQ)
+            for expression in branch.equations
+        ]
+    except (sp.PolynomialError, sp.CoercionFailed):
+        return branch
+    if max(polynomial.total_degree() for polynomial in polynomials) > 4:
+        return branch
+    basis = tuple(sp.groebner(polynomials, *branch.unknowns, domain=sp.QQ).exprs)
+    if sum(map(sp.count_ops, basis)) >= sum(map(sp.count_ops, branch.equations)):
+        return branch
+    return Branch(
+        basis,
+        branch.unknowns,
+        branch.conditions,
+        branch.values,
+        (EliminationStep("groebner", None, tuple(sp.Eq(item, 0) for item in basis)),),
+    )
+
+
 def solve(
     equations: tuple[sp.Expr, ...],
     unknowns: tuple[sp.Symbol, ...],
     conditions: Conditions,
 ) -> AlgebraResult:
     """Eliminate linear equations with both pivot branches, then attempt nonlinear solving."""
-    queue = deque([Branch(equations, unknowns, conditions)])
+    queue = deque([_compact_rational_system(Branch(equations, unknowns, conditions))])
     result = AlgebraResult()
     for _ in range(MAX_BRANCHES):
         if not queue:
