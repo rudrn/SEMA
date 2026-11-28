@@ -3,6 +3,7 @@
 import sympy as sp
 
 from .equation import Equation, MultiIndex
+from .reduction import jet_substitutions
 
 
 def jet_latex(dependent: str, coordinates: list[str], orders: MultiIndex) -> str:
@@ -20,7 +21,11 @@ def jet_latex(dependent: str, coordinates: list[str], orders: MultiIndex) -> str
 
 
 def equation_evidence(
-    equation: Equation, dependent: str, residual: sp.Expr, jets: tuple[sp.Symbol, ...]
+    equation: Equation,
+    dependent: str,
+    residual: sp.Expr,
+    jets: tuple[sp.Symbol, ...],
+    solve_for: list[str],
 ) -> dict:
     coordinates = [item.name for item in equation.coordinates]
     source_names = {
@@ -28,17 +33,55 @@ def equation_evidence(
         for jet, orders in equation.jets.items()
     }
     reduced_names = {jet: rf"Y_{{{index}}}" for index, jet in enumerate(jets)}
-    scales = [equation.phase.diff(coordinate) for coordinate in equation.coordinates]
+    scales = tuple(
+        equation.phase.diff(coordinate) for coordinate in equation.coordinates
+    )
+    actual = jet_substitutions(equation, jets, scales)
+    wave = {}
+    formal = {}
+    if len(scales) == 2:
+        used_names = {*coordinates, *equation.parameters}
+        names = []
+        for name in ("kappa", "Omega"):
+            while name in used_names:
+                name += "_w"
+            names.append(name)
+        multipliers = tuple(sp.Dummy(name) for name in names)
+        formal = jet_substitutions(equation, jets, multipliers)
+        wave = {
+            "generic_phase_latex": sp.latex(
+                sp.Add(
+                    *(
+                        multiplier * coordinate
+                        for multiplier, coordinate in zip(
+                            multipliers, equation.coordinates, strict=True
+                        )
+                    )
+                )
+            ),
+            "generic_reduced_latex": sp.latex(
+                equation.expression.xreplace(formal), symbol_names=reduced_names
+            ),
+            "phase_coefficients": [
+                {
+                    "name_latex": sp.latex(multiplier),
+                    "value_latex": sp.latex(scale),
+                    "solve_for": [
+                        name
+                        for name in solve_for
+                        if equation.parameters[name] in scale.free_symbols
+                    ],
+                }
+                for multiplier, scale in zip(multipliers, scales, strict=True)
+            ],
+        }
     reductions = [
         {
             "jet": source_names[jet],
-            "value": sp.latex(
-                jets[sum(orders)]
-                * sp.prod(
-                    scale**order for scale, order in zip(scales, orders, strict=True)
-                ),
-                symbol_names=reduced_names,
-            ),
+            "value": sp.latex(actual[jet], symbol_names=reduced_names),
+            "chain_rule": sp.latex(formal[jet], symbol_names=reduced_names)
+            if formal
+            else None,
         }
         for jet, orders in sorted(
             equation.jets.items(), key=lambda item: (sum(item[1]), item[1])
@@ -63,6 +106,7 @@ def equation_evidence(
             }
         )
     return {
+        **wave,
         "original_latex": sp.latex(equation.expression, symbol_names=source_names),
         "reduced_latex": sp.latex(residual, symbol_names=reduced_names),
         "shift_latex": sp.latex(equation.shift),

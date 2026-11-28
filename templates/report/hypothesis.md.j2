@@ -24,7 +24,13 @@ $${{ result.defining_relation.latex }}$$
 Conditions for this auxiliary component {{ conditions(result.auxiliary_conditions) }}.
 {% endif %}
 {% if hypothesis.auxiliary == 'logistic' %}
-The phase profile is $Q(\xi)=1/(1+\exp(\xi-{{ evidence.get('shift_latex', 'c') }}))$.
+On the real branch $0<Q<1$, separate variables in $Q'=Q(Q-1)$. Integrating gives
+
+$$\int \frac{dQ}{Q(Q-1)}=\log\frac{1-Q}{Q}=\xi-{{ evidence.get('shift_latex', 'c') }}.$$
+
+The integration constant is written as $-{{ evidence.get('shift_latex', 'c') }}$. Exponentiating and solving for $Q$ gives
+
+$$Q(\xi)=\frac{1}{1+\exp(\xi-{{ evidence.get('shift_latex', 'c') }})}.$$
 {% endif %}
 {% if result.get('velocity_derivative') is not none %}
 The phase derivative is $D=V\,\partial_Q+\tfrac12 P'(Q)\,\partial_V$, where $V^2=P(Q)$. Reduce each power of $V^2$ using the displayed relation.

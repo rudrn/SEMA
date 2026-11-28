@@ -65,6 +65,16 @@ def _evidence(tools: ToolExecutor, status: str, reason: str) -> dict:
         "kind": tools.equation["kind"],
         "equation": tools.equation["expression"],
         "phase": _preview(analysis.get("phase")),
+        "wave_input": tools.equation.get("traveling_wave"),
+        "wave_solve_for": sorted(
+            {
+                name
+                for coefficient in analysis.get("evidence", {}).get(
+                    "phase_coefficients", []
+                )
+                for name in coefficient["solve_for"]
+            }
+        ),
         "reduced_equation": _preview(analysis.get("reduced_equation"), 260),
         "analysis_status": analysis.get("status"),
         "pole_orders": analysis.get(

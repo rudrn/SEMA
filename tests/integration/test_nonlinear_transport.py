@@ -33,6 +33,8 @@ def test_nonlinear_transport_profiles_satisfy_the_original_pde():
 
     x, t, z0 = sp.symbols("x t z0", real=True)
     exponential = sp.Symbol("exponential", positive=True)
+    phase_coefficients = snapshot["analysis"]["evidence"]["phase_coefficients"]
+    assert [entry["solve_for"] for entry in phase_coefficients] == [["k"], ["omega"]]
     for solution in snapshot["solutions"]:
         assert solution["type"] == "nonconstant"
         assert solution["verification"]["status"] == "verified"

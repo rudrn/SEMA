@@ -40,7 +40,9 @@ def execute(payload: dict) -> dict:
             "status": "analyzed",
             "phase": equation.phase,
             "reduced_equation": residual,
-            "evidence": equation_evidence(equation, spec.dependent, residual, jets),
+            "evidence": equation_evidence(
+                equation, spec.dependent, residual, jets, spec.solve_for
+            ),
             "order": len(jets) - 1,
             "conditions": equation.conditions,
             "balances": [asdict(item) for item in balances],

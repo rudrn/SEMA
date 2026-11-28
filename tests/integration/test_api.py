@@ -126,7 +126,7 @@ def test_http_fisher_report_and_sse_replay(tmp_path, mode):
                 await client.get(url + "/report", params={"format": "json"})
             ).json()
             assert report["research"]["analysis"]["logistic_degrees"] == [2]
-            assert report["protocol"] == {"research": 3, "report": 4}
+            assert report["protocol"] == {"research": 3, "report": 5}
             assert [event["kind"] for event in report["events"][:3]] == [
                 "run_created",
                 "run_started",
@@ -146,10 +146,15 @@ def test_http_fisher_report_and_sse_replay(tmp_path, mode):
             ]
             locations = [markdown_report.index(section) for section in section_order]
             assert locations == sorted(locations)
-            assert "Report protocol version 4." in markdown_report
+            assert "Report protocol version 5." in markdown_report
             assert "Research protocol version 3." in markdown_report
             problem = markdown_report[locations[0] : locations[1]]
             assert "u_{xx}" in problem
+            reduction = markdown_report[locations[1] : locations[2]]
+            assert r"$u_{t}$ | $\Omega Y_{1}$" in reduction
+            assert r"$u_{xx}$ | $\kappa^{2} Y_{2}$" in reduction
+            assert reduction.count("Fixed by the input") == 2
+            assert r"\log\frac{1-Q}{Q}=\xi-z_{0}" in markdown_report
             answer = markdown_report[locations[-1] :]
             assert r"u\left(x,t\right) = \frac{1}" in answer
             assert "an arbitrary shift" in answer
