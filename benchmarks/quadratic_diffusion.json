@@ -1,4 +1,9 @@
 {
+  "source": {
+    "document": "Artificial intelligence for finding exact solutions of nonlinear differential equations (draft, 10 November 2026)",
+    "equation_number": 6,
+    "page": 2
+  },
   "equation": {
     "name": "quadratic-diffusion",
     "kind": "pde",

@@ -125,7 +125,15 @@ class AuxiliaryParameters(DTO):
         }
 
 
+class EquationSource(DTO):
+    document: str = Field(min_length=1, max_length=240)
+    equation_number: int = Field(ge=1)
+    page: int = Field(ge=1)
+    specialization: str | None = Field(default=None, max_length=500)
+
+
 class ResearchRequest(DTO):
+    source: EquationSource | None = None
     schema_version: Literal[1] = 1
     equation: EquationSpec
     mode: Literal["deterministic", "agent"] = "deterministic"

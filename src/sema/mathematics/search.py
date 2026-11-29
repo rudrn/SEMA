@@ -144,7 +144,10 @@ def _candidate(
                 }
                 for monomial, terms, total in verification.coefficient_sums
             ],
-            "conditions": verification.conditions,
+            "conditions": tuple(
+                c.canonical if isinstance(c, sp.Unequality) else c
+                for c in verification.conditions
+            ),
             "method": auxiliary.id + "_chain_rule",
             "reason": verification.reason,
         },
@@ -269,6 +272,28 @@ def solve_ansatz(
             )
             profile = candidate["profile"]
             candidate["profile"] = profile.xreplace({phase_probe: phase})
+            if (
+                realization.interval == "sech"
+                and candidate["verification"]["status"] == "verified"
+            ):
+                restored = candidate["profile"]
+                jets = {
+                    jet: restored.diff(*zip(equation.coordinates, orders, strict=True))
+                    for jet, orders in equation.jets.items()
+                }
+                original = equation.expression.subs(values, simultaneous=True).xreplace(
+                    jets
+                )
+                bounded(original)
+                direct = sp.cancel(original.rewrite(sp.exp))
+                proof = candidate["verification"]
+                proof["direct_residual"] = direct
+                if direct != 0:
+                    proof.update(
+                        status="inconclusive",
+                        residual=direct,
+                        reason="explicit profile residual not proved zero",
+                    )
             if candidate["auxiliary_profile"] is not None:
                 candidate["auxiliary_profile"] = candidate[
                     "auxiliary_profile"

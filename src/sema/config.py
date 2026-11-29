@@ -19,11 +19,11 @@ class Settings(BaseSettings):
     database_url: str | None = None
     data_dir: Path = Path(".data")
     reports_dir: Path = Path("reports")
-    max_run_seconds: Annotated[float, Field(gt=0)] = 90
+    max_run_seconds: Annotated[float, Field(gt=0)] = 180
     max_tool_seconds: Annotated[float, Field(gt=0)] = 15
-    max_agent_steps: Annotated[int, Field(ge=1)] = 8
-    max_tool_calls: Annotated[int, Field(ge=1)] = 24
-    max_agent_tokens: Annotated[int, Field(ge=1)] = 32_000
+    max_agent_steps: Annotated[int, Field(ge=1)] = 16
+    max_tool_calls: Annotated[int, Field(ge=1)] = 48
+    max_agent_tokens: Annotated[int, Field(ge=1)] = 64_000
     max_concurrent_runs: Annotated[int, Field(ge=1)] = 2
     max_pending_runs: Annotated[int, Field(ge=1)] = 32
     max_ansatz_degree: Annotated[int, Field(ge=1, le=8)] = 4

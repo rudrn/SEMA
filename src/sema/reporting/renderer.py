@@ -68,18 +68,43 @@ def _grouped_failures(failures: list[dict]) -> Counter[tuple[str, str]]:
     return groups
 
 
+def _earlier_branch(
+    candidates: list[dict], index: int, fields: tuple[str, ...]
+) -> int | None:
+    current = candidates[index]
+    for number, earlier in enumerate(candidates[:index], start=1):
+        if all(earlier.get(key) == current.get(key) for key in fields):
+            return number
+    return None
+
+
 def markdown(report: dict) -> str:
     equation = report["input"]["equation"]
     solutions = sorted(
         report["research"].get("solutions", []),
         key=lambda item: item["type"] != "nonconstant",
     )
+    proof_locations = {}
+    for number, hypothesis in enumerate(report["research"].get("hypotheses", []), 1):
+        result = hypothesis.get("result", {})
+        summary = iter(hypothesis.get("candidates", []))
+        for component, part in enumerate(result.get("components", [result]), 1):
+            for branch, _ in enumerate(part.get("candidates", []), 1):
+                item = next(summary, None)
+                if item:
+                    section = f"hypothesis {number}"
+                    if result.get("components"):
+                        section += f", component {component}"
+                    proof_locations.setdefault(item["id"], f"{section}, branch {branch}")
     return templates.get_template("report/report.md.j2").render(
         report=report,
         solutions=solutions,
+        earlier_branch=_earlier_branch,
+        proof_locations=proof_locations,
         events=report.get("events", []),
         coordinates=",".join(map(_symbol, equation["independent"])),
         assumptions=list(map(_code, equation["assumptions"])),
+        plain_prose=_plain_prose,
         code=_code,
         conditions=_conditions,
         symbol=_symbol,

@@ -18,7 +18,9 @@ def prompt(tools: ToolExecutor) -> str:
     )
 
 
-def context(tools: ToolExecutor, history: list[dict], system_prompt: str) -> list[dict]:
+def context(
+    tools: ToolExecutor, history: list[dict], system_prompt: str, inspections: dict
+) -> list[dict]:
     state = tools.state
     analysis = state.analysis
     equation = dict(tools.equation)
@@ -33,6 +35,7 @@ def context(tools: ToolExecutor, history: list[dict], system_prompt: str) -> lis
         }
     summary = {
         "equation": equation,
+        "inspections": inspections,
         "targets": tools.request.target_solution_types,
         "max_degree": tools.limits.max_degree,
         "pole_orders": analysis.get(

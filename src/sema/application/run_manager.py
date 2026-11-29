@@ -3,6 +3,7 @@ import logging
 from collections.abc import Callable
 from dataclasses import asdict
 from pathlib import Path
+from typing import Literal
 
 from sema.config import Limits, Settings
 from sema.llm.base import Provider
@@ -218,9 +219,12 @@ class RunManager:
             "source": source,
         }
 
-    async def pdf_report(self, row: dict) -> Path | None:
-        await self._save_report(row)
-        path = report_path(self.settings.reports_dir, row, "pdf")
+    async def published_report(
+        self, row: dict, extension: Literal["md", "pdf"]
+    ) -> Path | None:
+        path = report_path(self.settings.reports_dir, row, extension)
+        if not path.is_file():
+            await self._save_report(row)
         return path if path.is_file() else None
 
     async def _save_report(self, row: dict) -> None:

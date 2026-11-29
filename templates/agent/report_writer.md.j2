@@ -4,7 +4,7 @@ Write the English explanatory prose of a mathematical research report. Use only 
 
 Return one JSON object with four plain-text string fields: reduction, balance, method, outcome. Write two or three short sentences per field. Use ordinary notation such as Q^2, with no Markdown, TeX delimiters, links, or headings.
 
-- reduction: explain how the recorded equation was reduced to a profile, or why no coordinate change was needed. For a PDE, wave_input is null when the request gives no phase. wave_origin records where the reduction came from, and wave_solve_for identifies its unknowns. A phase selected during the run is a search hypothesis. Any profile shift is separate from these coefficients.
+- reduction: explain how the recorded equation was reduced to a profile, or why no coordinate change was needed. For a PDE, a supplied phase still requires a change of variables. The profile ODE precedes coefficient matching. wave_input is null when the request gives no phase. wave_origin records where the reduction came from, and wave_solve_for identifies its unknowns. A phase selected during the run is a search hypothesis. Any profile shift is separate from these coefficients.
 - balance: explain how the recorded pole order guided the ansatz weight, or state what the analysis could establish.
 - method: explain the actual auxiliary equation and ansatz tried and how the resulting coefficient system was handled. Mention unsuccessful hypotheses only if present in the evidence.
 - outcome: explain what was verified in the original equation, and describe the scope of the result if the search was limited.

@@ -126,14 +126,14 @@ def test_http_fisher_report_and_sse_replay(tmp_path, mode):
                 await client.get(url + "/report", params={"format": "json"})
             ).json()
             assert report["research"]["analysis"]["logistic_degrees"] == [2]
-            assert report["protocol"] == {"research": 5, "report": 7}
+            assert report["protocol"] == {"research": 6, "report": 8}
             assert len(report["source"]["source_sha256"]) == 64
             assert [event["kind"] for event in report["events"][:3]] == [
                 "run_created",
                 "run_started",
                 "equation_analyzed",
             ]
-            assert report["events"][1]["payload"]["research_protocol_version"] == 5
+            assert report["events"][1]["payload"]["research_protocol_version"] == 6
             assert report["events"][1]["payload"]["source"] == report["source"]
             assert report["events"][-1]["kind"] == "run_finished"
             markdown_report = (await client.get(url + "/report")).text
@@ -148,8 +148,8 @@ def test_http_fisher_report_and_sse_replay(tmp_path, mode):
             ]
             locations = [markdown_report.index(section) for section in section_order]
             assert locations == sorted(locations)
-            assert "Report protocol version 7." in markdown_report
-            assert "Research protocol version 5." in markdown_report
+            assert "Report protocol version 8." in markdown_report
+            assert "Research protocol version 6." in markdown_report
             assert report["source"]["source_sha256"] in markdown_report
             problem = markdown_report[locations[0] : locations[1]]
             assert "u_{xx}" in problem
@@ -233,6 +233,7 @@ def test_http_fisher_report_and_sse_replay(tmp_path, mode):
                 "solutions"
             ] == solutions
             assert path.read_text(encoding="utf-8").endswith("Manual note.\n")
+            assert (await client.get(url + "/report")).text == path.read_text()
             assert not pdf_path.exists()
             regenerated = await client.get(url + "/report", params={"format": "pdf"})
             assert regenerated.status_code == 200

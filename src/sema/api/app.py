@@ -9,7 +9,6 @@ from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import (
     FileResponse,
     JSONResponse,
-    PlainTextResponse,
     Response,
     StreamingResponse,
 )
@@ -22,7 +21,6 @@ from sema.application.run_manager import RunManager
 from sema.bootstrap import running_manager
 from sema.config import Settings
 from sema.llm.base import Provider
-from sema.reporting.renderer import markdown
 
 MAX_REQUEST_BYTES = 64 * 1024
 EventID = Annotated[int, Header(alias="Last-Event-ID", ge=0, le=2**63 - 1)]
@@ -144,16 +142,14 @@ def create_app(
         row = await _require(manager, run_id)
         if row["finished_at"] is None:
             raise HTTPException(409, "report is available after the run finishes")
-        if format == "pdf":
-            path = await manager.pdf_report(row)
-            if path is None:
-                raise HTTPException(503, "PDF export is unavailable")
-            return FileResponse(path, media_type="application/pdf", filename=path.name)
-        document = await manager.report_document(row)
         if format == "json":
-            return JSONResponse(document)
-        body = await asyncio.to_thread(markdown, document)
-        return PlainTextResponse(body, media_type="text/markdown")
+            return JSONResponse(await manager.report_document(row))
+        extension = "pdf" if format == "pdf" else "md"
+        path = await manager.published_report(row, extension)
+        if path is None:
+            raise HTTPException(503, f"{format.upper()} export is unavailable")
+        media_type = "application/pdf" if format == "pdf" else "text/markdown"
+        return FileResponse(path, media_type=media_type, filename=path.name)
 
     @application.post("/v1/runs/{run_id}/cancel")
     async def cancel(run_id: UUID, request: Request) -> dict:

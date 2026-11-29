@@ -163,6 +163,12 @@ def test_fake_harness_deduplicates_recovers_and_uses_only_proofs():
         "a",
         "b",
     ]
+    later_messages, later_tools, _ = provider.requests[2]
+    inspections = json.loads(later_messages[1]["content"])["inspections"]
+    assert set(inspections) == {"list_simplest_equations", "list_hypotheses"}
+    assert not set(inspections).intersection(
+        tool["function"]["name"] for tool in later_tools
+    )
     first_messages, _, _ = provider.requests[0]
     guide = first_messages[0]["content"]
     assert first_messages[0]["role"] == "system"

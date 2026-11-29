@@ -1,4 +1,10 @@
 {
+  "source": {
+    "document": "Artificial intelligence for finding exact solutions of nonlinear differential equations (draft, 10 November 2026)",
+    "equation_number": 7,
+    "page": 2,
+    "specialization": "The request sets beta = 0 before the search. This removes the term with ambiguous printed notation in equation (7). Every verification below applies to this specialization."
+  },
   "equation": {
     "name": "cubic-diffusion",
     "kind": "pde",

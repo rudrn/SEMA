@@ -120,6 +120,10 @@ class Jacobi(AuxiliaryEquation):
         s = phase - shift
         if self.modulus is None:
             polynomial = sp.Poly(self.rhs.subs(values, simultaneous=True), Q)
+            if self.velocity is None and polynomial.as_expr() == Q**2 - Q**4:
+                return tuple(
+                    Profile(sign / sp.cosh(s), interval="sech") for sign in (1, -1)
+                )
             occupied = occupied_names | {
                 symbol.name
                 for symbol in phase.free_symbols

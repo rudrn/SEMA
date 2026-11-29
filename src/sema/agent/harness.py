@@ -8,12 +8,17 @@ from .report_writer import reserved_tokens
 
 async def investigate(tools: ToolExecutor, provider: Provider) -> str:
     state, limits = tools.state, tools.limits
-    definitions = schemas(include_wave_selection=tools.needs_reduction)
+    inspections = {}
     system_prompt = prompt(tools)
     history = []
     search_token_limit = limits.tokens - reserved_tokens(limits)
     for _ in range(limits.agent_steps):
-        messages = context(tools, history, system_prompt)
+        definitions = [
+            schema
+            for schema in schemas(include_wave_selection=tools.needs_reduction)
+            if schema["function"]["name"] not in inspections
+        ]
+        messages = context(tools, history, system_prompt, inspections)
         # Use input UTF-8 size as a conservative preflight and provider usage for accounting.
         remaining = (
             search_token_limit
@@ -48,6 +53,14 @@ async def investigate(tools: ToolExecutor, provider: Provider) -> str:
         ]
         for call in response.tool_calls:
             result = await tools.dispatch(call.name, call.arguments)
+            if result["status"] != "error":
+                if call.name in ("analyze_equation", "find_dominant_balance"):
+                    inspections[call.name] = result
+                elif call.name in ("list_simplest_equations", "list_hypotheses"):
+                    # The current catalog and hypothesis list are always in the summary.
+                    inspections[call.name] = {"status": "see current summary"}
+                elif call.name == "select_traveling_wave":
+                    inspections.clear()
             if result["status"] == "finished":
                 return "finish_research"
             history.append(

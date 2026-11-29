@@ -52,6 +52,10 @@ The equalities of this branch then reduce this expression to zero.
 Example satisfying the parameter conditions {{ conditions(proof.witness) }}. The identity applies throughout the stated domain of the branch.
 
 {% endif %}
+{% if proof.get('direct_residual') %}
+Direct differentiation of the explicit hyperbolic profile in the original coordinates also gives $\mathcal R={{ proof.direct_residual.latex }}$ after writing the hyperbolic functions in exponential form.
+
+{% endif %}
 The original equation holds identically under the stated conditions.
 
 $$\mathcal{R} \equiv {{ proof.residual.latex }}$$

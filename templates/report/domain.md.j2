@@ -1,6 +1,9 @@
 {% if solution.get('coordinate_exclusions') %}
 The profile holds on connected open sets satisfying {% for value in solution.coordinate_exclusions %}${{ value.latex }}\ne 0${{ ', ' if not loop.last }}{% endfor %}.
 {% endif %}
+{% if solution.get('interval') == 'sech' %}
+For the auxiliary law $Q'^2=Q^2(1-Q^2)$ put $W=1/Q$ on a nonzero branch. Then $W'^2=W^2-1$ and the smooth nonconstant branches are $W=\pm\cosh(s)$ up to translation. Thus $Q=\pm1/\cosh(s)$ is defined for every real phase. Any additional exclusions above come from the ansatz.
+{% endif %}
 {% if solution.get('interval') == 'weierstrass' %}
 Use any real interval on which the displayed Weierstrass function is finite. The branch satisfies $\wp(s;g_2,g_3)\sim s^{-2}$ near $s=0$.
 {% endif %}

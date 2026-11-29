@@ -8,7 +8,7 @@ import sympy as sp
 from pydantic import ValidationError
 
 from sema.application.contracts import EquationSpec
-from sema.mathematics.balance import dominant_balances
+from sema.mathematics.balance import complex_amplitude_pair, dominant_balances
 from sema.mathematics.equation import InvalidEquation, UnsupportedMath
 from sema.mathematics.exposition import equation_evidence, original_latex
 from sema.mathematics.parser import parse_equation, parse_scalars
@@ -62,7 +62,9 @@ def execute(payload: dict) -> dict:
             "conditions": equation.conditions,
             "balances": [asdict(item) for item in eligible],
             "excluded_balances": [
-                asdict(item) for item in balances if item.status == "excluded"
+                {**asdict(item), "formal_roots": complex_amplitude_pair(item.leading)}
+                for item in balances
+                if item.status == "excluded"
             ],
             "pole_orders": orders,
             "logistic_degrees": orders,

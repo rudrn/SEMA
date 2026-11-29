@@ -44,7 +44,7 @@ def _coefficient_sums(
             key=lambda item: sp.default_sort_key(item[0]),
             reverse=True,
         )
-    )[:12]
+    )
 
 
 def verify(

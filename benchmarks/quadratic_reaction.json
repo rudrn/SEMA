@@ -1,4 +1,9 @@
 {
+  "source": {
+    "document": "Artificial intelligence for finding exact solutions of nonlinear differential equations (draft, 10 November 2026)",
+    "equation_number": 3,
+    "page": 1
+  },
   "equation": {
     "name": "quadratic-reaction",
     "kind": "pde",

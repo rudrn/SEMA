@@ -76,7 +76,11 @@ def main(argv: list[str] | None = None) -> int:
     elif options.format == "json":
         print(json.dumps(result, ensure_ascii=False, indent=2))
     else:
-        print(markdown(result))
+        path = report_path(settings.reports_dir, result)
+        if path.is_file():
+            sys.stdout.buffer.write(path.read_bytes())
+        else:
+            print(markdown(result))
     return 0 if result["status"] == "completed" else 1
 
 

@@ -25,6 +25,20 @@ class Balance:
     witness: Conditions = ()
 
 
+def complex_amplitude_pair(leading: sp.Expr) -> tuple[sp.Expr, ...]:
+    """Recognize a quadratic in the nonzero amplitude after removing monomial factors."""
+    terms = sp.Poly(leading, A).terms()
+    if len(terms) != 2:
+        return ()
+    ((high,), a), ((low,), b) = terms
+    if high - low != 2:
+        return ()
+    root = sp.sqrt(sp.cancel(-b / a))
+    if root.has(sp.I) and not denominators(root):
+        return (-root, root)
+    return ()
+
+
 def _classified_balance(
     order: sp.Expr,
     amplitude: sp.Expr | None,

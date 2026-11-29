@@ -80,6 +80,9 @@ def check_parameterized_pde(spec, solution, profile):
         for jet, orders in equation.jets.items()
     }
     residual = equation.expression.xreplace(jets).subs(values, simultaneous=True)
+    if profile.has(sp.cosh):
+        assert sp.simplify(residual.rewrite(sp.exp)) == 0
+        return
     if profile.has(QuarticQ):
         (function,) = profile.atoms(QuarticQ)
         q, prime = sp.Dummy("q"), sp.Dummy("v")
@@ -119,7 +122,7 @@ def check_parameterized_pde(spec, solution, profile):
         ("weierstrass", WeierstrassP, 2),
         ("log_derivative", None, 1),
         ("kdv_burgers", sp.tanh, 6),
-        ("modified_kdv_burgers", QuarticQ, 4),
+        ("modified_kdv_burgers", sp.cosh, 2),
         ("quadratic_reaction", sp.tanh, 24),
         ("cubic_reaction", sp.tanh, 8),
         ("kuramoto_sivashinsky", sp.tanh, 6),
@@ -170,6 +173,24 @@ def test_catalog_case_via_math_process(case, function, count):
         }
     )
     assert "The original equation holds identically" in report
+    if request.source:
+        assert (
+            f"equation ({request.source.equation_number}), page {request.source.page}"
+            in report
+        )
+    if case == "modified_kdv_burgers":
+        assert len(snapshot["hypotheses"][0]["candidates"]) == 4
+        assert sp.simplify(profiles[0] + profiles[1]) == 0
+        assert all(
+            decode(s["verification"]["direct_residual"]["ast"]) == 0
+            for s in snapshot["solutions"]
+        )
+        assert "separate search hypotheses" in report
+        assert "also has formal roots" in report
+        assert "Derivation and verification: hypothesis 1, branch" in report
+    if case == "cubic_diffusion":
+        assert "Specialization imposed before the search." in report.split("## 2.")[0]
+        assert request.source.specialization.startswith("The request sets beta = 0")
     if case in ("riccati", "jacobi", "log_derivative"):
         assert "connected open sets satisfying" in report
     if case == "log_derivative":

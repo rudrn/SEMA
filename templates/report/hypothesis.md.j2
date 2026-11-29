@@ -80,13 +80,13 @@ The derivation used {{ missing }} further derivatives above the display limit.
 {% endif %}
 **Coefficient system.** Substitute into the ODE, reduce using the auxiliary relation, and set each coefficient in the resulting basis to zero.
 
-| Monomial | Coefficient equation |
-| --- | --- |
+| Equation | Monomial | Coefficient equation |
+| --- | --- | --- |
 {% for term in result.get('coefficient_terms', []) %}
-| {{ table_math(term.monomial.latex) }} | {{ table_math(term.value.latex ~ '=0') }} |
+| ({{ loop.index }}) | {{ table_math(term.monomial.latex) }} | {{ table_math(term.value.latex ~ '=0') }} |
 {% else %}
 {% for coefficient in result.coefficient_system %}
-| $Q^{ {{- loop.revindex0 -}} }$ | {{ table_math(coefficient.latex ~ '=0') }} |
+| ({{ loop.index }}) | $Q^{ {{- loop.revindex0 -}} }$ | {{ table_math(coefficient.latex ~ '=0') }} |
 {% endfor %}
 {% endfor %}
 
@@ -98,6 +98,11 @@ The coefficient of ${{ obstruction.monomial.latex if obstruction.get('monomial')
 {% for solution in result.candidates %}
 #### Branch {{ loop.index }}
 
+{% set index = loop.index0 %}
+{% set same = earlier_branch(result.candidates, index, ('elimination_steps', 'omitted_eliminations', 'coefficient_relations', 'free_coefficients', 'polynomial')) %}
+{% if same %}
+The coefficient equations and elimination give the same polynomial as branch {{ same }} above.
+{% else %}
 {% for step in solution.get('elimination_steps', []) %}
 {{ loop.index }}. {{ algebra_actions.get(step.kind, step.kind) }}{% if step.equation is not none %} in the equation ${{ step.equation.latex }}=0${% endif %}. This gives {{ conditions(step.relations) }}.
 {% endfor %}
@@ -118,6 +123,7 @@ Free coefficients {{ conditions(solution.free_coefficients) }}.
 {% endif %}
 $$F({{ 'Q,V' if result.get('velocity_derivative') is not none else 'Q' }})={{ solution.polynomial.latex }}$$
 
+{% endif %}
 {% if solution.verification.status == 'verified' %}
 {% if solution.get('auxiliary_profile') %}
 Restoring the phase in $Q$ gives ${{ solution.auxiliary_profile.latex }}$.
@@ -128,7 +134,12 @@ $${{ profile_name }}={{ solution.profile.latex }}$$
 
 {% include 'report/conditions.md.j2' %}
 {% include 'report/domain.md.j2' %}
+{% set proof_branch = earlier_branch(result.candidates, index, ('verification', 'polynomial', 'parameter_relations')) %}
+{% if proof_branch %}
+The original-equation substitution and coefficient cancellations coincide with branch {{ proof_branch }} above; they apply on this realization's stated domain.
+{% else %}
 {% include 'report/verification.md.j2' %}
+{% endif %}
 {% endfor %}
 {% set failures = grouped_failures(result.get('branch_failures', [])) %}
 {% if failures %}
