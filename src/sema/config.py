@@ -28,7 +28,22 @@ class Settings(BaseSettings):
     max_pending_runs: Annotated[int, Field(ge=1)] = 32
     max_ansatz_degree: Annotated[int, Field(ge=1, le=8)] = 4
 
-    def limits(self, request: SearchBudget) -> "Limits":
+    @property
+    def report_archive_dir(self) -> Path:
+        return self.data_dir / "run-reports"
+
+    def limits(self, request: SearchBudget, *, exhaustive: bool = False) -> "Limits":
+        if exhaustive:
+            return Limits(
+                None,
+                min(
+                    request.tool_seconds or self.max_tool_seconds, self.max_tool_seconds
+                ),
+                None,
+                None,
+                None,
+                min(request.max_degree or 8, 8),
+            )
         return Limits(
             min(request.run_seconds or self.max_run_seconds, self.max_run_seconds),
             min(request.tool_seconds or self.max_tool_seconds, self.max_tool_seconds),
@@ -41,9 +56,9 @@ class Settings(BaseSettings):
 
 @dataclass(frozen=True)
 class Limits:
-    run_seconds: float
+    run_seconds: float | None
     tool_seconds: float
-    agent_steps: int
-    tool_calls: int
-    tokens: int
+    agent_steps: int | None
+    tool_calls: int | None
+    tokens: int | None
     max_degree: int

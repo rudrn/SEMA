@@ -11,8 +11,11 @@ async def investigate(tools: ToolExecutor, provider: Provider) -> str:
     inspections = {}
     system_prompt = prompt(tools)
     history = []
-    search_token_limit = limits.tokens - reserved_tokens(limits)
-    for _ in range(limits.agent_steps):
+    search_token_limit = (
+        None if limits.tokens is None else limits.tokens - reserved_tokens(limits)
+    )
+    while limits.agent_steps is None or state.agent_steps < limits.agent_steps:
+        progress = (len(state.hypotheses), set(inspections), tools.needs_reduction)
         definitions = [
             schema
             for schema in schemas(include_wave_selection=tools.needs_reduction)
@@ -21,14 +24,20 @@ async def investigate(tools: ToolExecutor, provider: Provider) -> str:
         messages = context(tools, history, system_prompt, inspections)
         # Use input UTF-8 size as a conservative preflight and provider usage for accounting.
         remaining = (
-            search_token_limit
-            - state.tokens
-            - len(compact([messages, definitions]).encode())
+            4096
+            if search_token_limit is None
+            else (
+                search_token_limit
+                - state.tokens
+                - len(compact([messages, definitions]).encode())
+            )
         )
         if remaining < 1:
             raise BudgetExhausted("tokens")
         response = await provider.chat(
-            messages, definitions, max_tokens=min(remaining, 800)
+            messages,
+            definitions,
+            max_tokens=min(remaining, 4096 if search_token_limit is None else 800),
         )
         state.agent_steps += 1
         state.tokens += response.tokens
@@ -40,8 +49,12 @@ async def investigate(tools: ToolExecutor, provider: Provider) -> str:
             model=state.model,
             finish_reason=response.finish_reason,
         )
-        if state.tokens >= search_token_limit or response.finish_reason == "length":
+        if search_token_limit is not None and (
+            state.tokens >= search_token_limit or response.finish_reason == "length"
+        ):
             raise BudgetExhausted("tokens")
+        if response.finish_reason == "length" and not response.tool_calls:
+            return "agent_response_incomplete"
         if not response.tool_calls:
             return "agent_finished"
         history = [
@@ -66,4 +79,10 @@ async def investigate(tools: ToolExecutor, provider: Provider) -> str:
             history.append(
                 {"role": "tool", "tool_call_id": call.id, "content": compact(result)}
             )
+        if limits.agent_steps is None and progress == (
+            len(state.hypotheses),
+            set(inspections),
+            tools.needs_reduction,
+        ):
+            return "agent_stalled"
     raise BudgetExhausted("agent_steps")

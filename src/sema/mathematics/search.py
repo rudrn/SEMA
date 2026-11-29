@@ -7,11 +7,8 @@ from .equation import Conditions, Equation, conditions_unique
 from .reduction import bounded, reduce
 from .simplest_equations import AuxiliaryEquation, Q, V
 from .simplest_equations.base import Profile
-from .simplest_equations.elliptic import JacobiSN, JacobiSNPrime
+from .solution_identity import solution_identity
 from .verification import verify
-
-MAX_REPORTED_ELIMINATIONS = 12
-MAX_REPORTED_STEP_OPERATIONS = 100
 
 
 def _simplify_numeric_values(
@@ -88,13 +85,7 @@ def _candidate(
     steps = [
         {"kind": step.kind, "equation": step.equation, "relations": step.relations}
         for step in branch.steps
-        if sum(
-            sp.count_ops(item)
-            for item in (step.equation, *step.relations)
-            if item is not None
-        )
-        <= MAX_REPORTED_STEP_OPERATIONS
-    ][:MAX_REPORTED_ELIMINATIONS]
+    ]
     result = {
         "type": "nonconstant" if nonconstant else "constant",
         "polynomial": polynomial,
@@ -152,19 +143,6 @@ def _candidate(
             "reason": verification.reason,
         },
     }
-    if (
-        nonconstant
-        and sp.count_ops(profile) <= 32
-        and profile.has(sp.exp, sp.tanh, sp.coth)
-    ):
-        result["canonical_profile"] = sp.cancel(profile.rewrite(sp.exp))
-    periodic = profile.atoms(JacobiSN, JacobiSNPrime)
-    if auxiliary.id == "jacobi" and periodic:
-        # A shift by half a real period negates both sn and its phase derivative.
-        reversed_profile = profile.xreplace({term: -term for term in periodic})
-        result["canonical_profile"] = min(
-            (profile, reversed_profile), key=sp.default_sort_key
-        )
     return result
 
 
@@ -270,6 +248,10 @@ def solve_ansatz(
                 bool(degree),
                 family == "log_derivative" and bool(degree),
             )
+            if candidate["verification"]["status"] == "verified":
+                candidate["solution_identity"] = solution_identity(
+                    candidate, phase_probe, phase, auxiliary.id
+                )
             profile = candidate["profile"]
             candidate["profile"] = profile.xreplace({phase_probe: phase})
             if (
@@ -302,10 +284,6 @@ def solve_ansatz(
                 expression.xreplace({phase_probe: phase})
                 for expression in candidate["coordinate_exclusions"]
             )
-            if "canonical_profile" in candidate:
-                candidate["canonical_profile"] = candidate[
-                    "canonical_profile"
-                ].xreplace({phase_probe: phase})
             if (
                 candidate["verification"]["reason"]
                 != "incompatible or undefined branch"
@@ -351,7 +329,6 @@ def solve_ansatz(
         "ansatz_derivative_steps": [
             {"order": order, "value": value}
             for order, value in enumerate(derivatives[1:], 1)
-            if sp.count_ops(value) <= MAX_REPORTED_STEP_OPERATIONS
         ],
         "ansatz_derivative_count": len(derivatives) - 1,
         "coefficient_system": tuple(value for _, value in terms),

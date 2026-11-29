@@ -17,6 +17,10 @@ def fingerprint(value: Any) -> str:
     return hashlib.sha256(data.encode()).hexdigest()
 
 
+def _expression_identity(expression: dict) -> dict | str:
+    return expression["ast"] or expression["text"]
+
+
 @dataclass
 class ResearchState:
     emit: EventSink
@@ -29,12 +33,18 @@ class ResearchState:
     tokens: int = 0
     model: str | None = None
     report_narrative: dict = field(default_factory=dict)
+    hypothesis_coverage: dict = field(default_factory=dict)
 
     def snapshot(self) -> dict:
         return {
             "analysis": self.analysis,
             "hypotheses": list(self.hypotheses.values()),
             "solutions": list(self.solutions.values()),
+            **(
+                {"hypothesis_coverage": self.hypothesis_coverage}
+                if self.hypothesis_coverage
+                else {}
+            ),
             **(
                 {"report_narrative": self.report_narrative}
                 if self.report_narrative
@@ -65,8 +75,9 @@ class ResearchState:
         summary = []
         for candidate in candidates:
             verification = candidate["verification"]
-            identity = fingerprint(
-                {
+            comparison = candidate.get("solution_identity")
+            if comparison is None:
+                comparison = {
                     "profile": (
                         candidate.get("canonical_profile") or candidate["profile"]
                     )["ast"]
@@ -81,7 +92,19 @@ class ResearchState:
                         item["text"] for item in verification["conditions"]
                     ),
                 }
-            )[:24]
+            else:
+                comparison = {
+                    "profile": _expression_identity(comparison["profile"]),
+                    "interval": comparison["interval"],
+                    **{
+                        group: sorted(
+                            fingerprint(_expression_identity(expr))
+                            for expr in comparison[group]
+                        )
+                        for group in ("exclusions", "relations", "conditions")
+                    },
+                }
+            identity = fingerprint(comparison)[:24]
             status = verification["status"]
             item = {"id": identity, "hypothesis_id": hypothesis_id, **candidate}
             if identity not in self.solutions:

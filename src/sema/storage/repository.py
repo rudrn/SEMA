@@ -3,7 +3,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from uuid import uuid4
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -165,7 +165,19 @@ class SQLiteRepository:
                 self._terminate(
                     session, row, "interrupted", "previous_scheduler_stopped"
                 )
-            return [run_document(row) for row in interrupted]
+            return [
+                run_document(row)
+                for row in session.scalars(
+                    select(Run).where(Run.finished_at.is_not(None))
+                )
+            ]
+
+    def purge_finished(self, run_id: str) -> None:
+        with self._write() as session:
+            row = session.get(Run, run_id)
+            if row is not None and row.finished_at is not None:
+                session.execute(delete(Event).where(Event.run_id == run_id))
+                session.delete(row)
 
     def events(self, run_id: str, after: int, limit: int | None) -> list[dict]:
         with Session(self.engine) as session:

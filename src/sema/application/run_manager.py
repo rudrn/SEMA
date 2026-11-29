@@ -1,6 +1,7 @@
 import asyncio
 import logging
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import asdict
 from pathlib import Path
 from typing import Literal
@@ -8,12 +9,16 @@ from typing import Literal
 from sema.config import Limits, Settings
 from sema.llm.base import Provider
 from sema.llm.deepseek import DeepSeek
-from sema.reporting.files import report_path, save_reports
+from sema.reporting.files import (
+    archive_path,
+    read_published_report,
+    save_reports,
+)
 from sema.reporting.pdf import PDFExportError
 from sema.reporting.provenance import source_provenance
 
 from .contracts import ResearchRequest
-from .ports import RunRepository
+from .ports import RunConflict, RunRepository
 from .process import MathExecutor, MathProcess
 from .protocol import report_protocol
 from .research import conduct
@@ -94,7 +99,9 @@ class RunManager:
             await self._save_report(row)
 
     async def submit(self, request: ResearchRequest) -> dict:
-        limits = self.settings.limits(request.search_budget)
+        limits = self.settings.limits(
+            request.search_budget, exhaustive=request.mode == "agent"
+        )
         payload = request.model_dump(mode="json")
         if request.equation.kind == "pde" and request.equation.traveling_wave is None:
             payload["equation"].pop("traveling_wave", None)
@@ -119,6 +126,11 @@ class RunManager:
     async def _cancel(self, run_id: str) -> dict | None:
         async with self._lifecycle:
             row = await self.db(self.repository.cancel, run_id)
+            if row is None:
+                row = await self.get(run_id)
+                if row is not None and row["status"] != "cancelled":
+                    raise RunConflict("the run is already terminal")
+                return row
             task = self._active.get(run_id)
             if row is not None and task is not None:
                 self._stop(task)
@@ -142,14 +154,14 @@ class RunManager:
 
     async def wait(self, run_id: str) -> dict:
         while True:
-            row = await self.db(self.repository.get, run_id)
+            row = await self.get(run_id)
             if row is None:
                 raise KeyError(run_id)
             if row["finished_at"] is not None:
                 task = self._active.get(run_id)
                 if task is not None:
                     await asyncio.gather(asyncio.shield(task), return_exceptions=True)
-                else:
+                elif "events" not in row:
                     await self._save_report(row)
                 return row
             await asyncio.sleep(0.05)
@@ -191,8 +203,20 @@ class RunManager:
             async def emit(kind: str, payload: dict, state: dict) -> None:
                 await self.db(self.repository.append, run_id, kind, payload, state)
 
+            async def draft_report(status: str, reason: str) -> dict:
+                current = await self.db(self.repository.get, run_id)
+                assert current is not None
+                return await self._document_from_db(
+                    {**current, "status": status, "reason": reason}
+                )
+
             status, reason = await conduct(
-                request, limits, emit, self.math, self.provider
+                request,
+                limits,
+                emit,
+                self.math,
+                self.provider,
+                draft_report=draft_report,
             )
             finished = await self.db(self.repository.finish, run_id, status, reason)
         except Exception:
@@ -202,7 +226,45 @@ class RunManager:
         if finished is not None:
             await self._save_report(finished)
 
+    async def get(self, run_id: str) -> dict | None:
+        row = await self.db(self.repository.get, run_id)
+        if row is not None:
+            return row
+        return await asyncio.to_thread(
+            read_published_report,
+            self.settings.reports_dir,
+            self.settings.report_archive_dir,
+            run_id,
+        )
+
+    async def events(self, run_id: str, after: int, limit: int) -> list[dict]:
+        items = await self.db(self.repository.events, run_id, after, limit)
+        if items:
+            return items
+        row = await self.get(run_id)
+        return [
+            event
+            for event in (row or {}).get("events", [])
+            if event["sequence"] > after
+        ][:limit]
+
     async def report_document(self, row: dict) -> dict:
+        if "events" in row:
+            return row
+        # Serialize with publication so events cannot be read after their SQL rows are removed.
+        async with self._reports:
+            with suppress(OSError, ValueError):
+                archived = await asyncio.to_thread(
+                    read_published_report,
+                    self.settings.reports_dir,
+                    self.settings.report_archive_dir,
+                    row["id"],
+                )
+                if archived is not None:
+                    return archived
+            return await self._document_from_db(row)
+
+    async def _document_from_db(self, row: dict) -> dict:
         events = await self.db(self.repository.events, row["id"], 0, None)
         source = next(
             (
@@ -220,22 +282,46 @@ class RunManager:
         }
 
     async def published_report(
-        self, row: dict, extension: Literal["md", "pdf"]
+        self, row: dict, extension: Literal["md", "typ", "pdf"]
     ) -> Path | None:
-        path = report_path(self.settings.reports_dir, row, extension)
-        if not path.is_file():
+        path = archive_path(self.settings.report_archive_dir, row["id"], extension)
+        if not path.is_file() or (extension == "pdf" and "events" not in row):
             await self._save_report(row)
         return path if path.is_file() else None
 
     async def _save_report(self, row: dict) -> None:
         async with self._reports:
-            source = report_path(self.settings.reports_dir, row)
-            if source.is_file() and source.with_suffix(".pdf").is_file():
-                return
-            report = await self.report_document(row)
             try:
-                await asyncio.to_thread(save_reports, self.settings.reports_dir, report)
-            except (OSError, PDFExportError) as error:
+                report = await asyncio.to_thread(
+                    read_published_report,
+                    self.settings.reports_dir,
+                    self.settings.report_archive_dir,
+                    row["id"],
+                )
+                if report is not None:
+                    events = report.get("events", [])
+                    if (
+                        report.get("id") != row["id"]
+                        or len(events) != row["last_event_sequence"]
+                    ):
+                        raise ValueError("published evidence does not match the run")
+                elif "events" in row:
+                    report = row
+                else:
+                    report = await self._document_from_db(row)
+                pending_publication = (
+                    await self.db(self.repository.get, row["id"]) is not None
+                )
+                await asyncio.to_thread(
+                    save_reports,
+                    self.settings.reports_dir,
+                    self.settings.report_archive_dir,
+                    report,
+                    publish_latest=pending_publication,
+                )
+            except (OSError, ValueError, PDFExportError) as error:
                 logger.warning(
                     "Could not export report for run %s: %s", row["id"], error
                 )
+                return
+            await self.db(self.repository.purge_finished, row["id"])

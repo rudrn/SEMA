@@ -1,4 +1,4 @@
-"""Translate the saved Markdown into a local PDF with Pandoc and Typst."""
+"""Build a standalone Typst document and compile it locally."""
 
 import os
 import subprocess
@@ -46,7 +46,7 @@ def _convert(command: list[str], content: bytes, timeout: int) -> bytes:
     return result.stdout
 
 
-def render_pdf(content: bytes) -> bytes:
+def render_typst(content: bytes) -> bytes:
     if len(content) > MAX_MARKDOWN_BYTES:
         raise PDFExportError("Markdown report exceeds the PDF size limit")
     executable = "pandoc.exe" if os.name == "nt" else "pandoc"
@@ -62,7 +62,12 @@ def render_pdf(content: bytes) -> bytes:
         content,
         timeout=20,
     )
-    pdf = _convert([sys.executable, "-m", "sema.reporting.pdf"], body, timeout=30)
+    style = (TEMPLATE_ROOT / "report" / "page.typ").read_bytes()
+    return style + body
+
+
+def render_pdf(source: bytes) -> bytes:
+    pdf = _convert([sys.executable, "-m", "sema.reporting.pdf"], source, timeout=30)
     if not pdf.startswith(b"%PDF-"):
         raise PDFExportError("Typst returned an invalid PDF")
     return pdf
@@ -71,8 +76,7 @@ def render_pdf(content: bytes) -> bytes:
 def main() -> None:
     import typst
 
-    style = (TEMPLATE_ROOT / "report" / "page.typ").read_bytes()
-    document = {"main.typ": style + sys.stdin.buffer.read()}
+    document = {"main.typ": sys.stdin.buffer.read()}
     with TemporaryDirectory(prefix="sema-pdf-") as root:
         result = typst.compile(
             document, root=root, format="pdf", ignore_system_fonts=True, timestamp=0

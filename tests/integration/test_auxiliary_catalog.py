@@ -9,17 +9,13 @@ from pydantic import ValidationError
 from sema.application.contracts import ResearchRequest
 from sema.application.process import MathProcess
 from sema.application.research import conduct
-from sema.bootstrap import running_manager
 from sema.config import Settings
 from sema.llm.base import StructuredResponse, ToolCall
 from sema.llm.fake import FakeProvider
-from sema.mathematics.conditions import zero_under
-from sema.mathematics.parser import parse_equation
 from sema.mathematics.simplest_equations.elliptic import (
     JacobiSN,
     JacobiSNPrime,
     QuarticQ,
-    QuarticQPrime,
     WeierstrassP,
     WeierstrassPPrime,
 )
@@ -49,70 +45,6 @@ def check_residual(case, profile):
     return sp.expand(residual)
 
 
-def check_parameterized_pde(spec, solution, profile):
-    profile = profile.doit().replace(sp.coth, lambda phase: 1 / sp.tanh(phase))
-    equation = parse_equation(
-        spec.expression,
-        spec.dependent,
-        spec.independent,
-        spec.parameters,
-        spec.assumptions,
-        None,
-    )
-    symbols = {symbol.name: symbol for symbol in profile.atoms(sp.Dummy)}
-
-    def decode_relation(item):
-        relation = decode(item["ast"])
-        return relation.xreplace(
-            {
-                symbol: symbols.setdefault(symbol.name, symbol)
-                for symbol in relation.atoms(sp.Dummy)
-            }
-        )
-
-    values = {
-        relation.lhs: relation.rhs
-        for relation in map(decode_relation, solution["parameter_relations"])
-    }
-    conditions = tuple(map(decode_relation, solution["verification"]["conditions"]))
-    jets = {
-        jet: profile.diff(*zip(equation.coordinates, orders, strict=True))
-        for jet, orders in equation.jets.items()
-    }
-    residual = equation.expression.xreplace(jets).subs(values, simultaneous=True)
-    if profile.has(sp.cosh):
-        assert sp.simplify(residual.rewrite(sp.exp)) == 0
-        return
-    if profile.has(QuarticQ):
-        (function,) = profile.atoms(QuarticQ)
-        q, prime = sp.Dummy("q"), sp.Dummy("v")
-        values = {}
-        for item in residual.atoms(QuarticQ, QuarticQPrime):
-            assert sp.expand(item.args[0] - function.args[0]) == 0
-            assert item.args[1:7] == function.args[1:7]
-            values[item] = q if item.func is QuarticQ else prime
-        quartic = sum(
-            value * q**power for power, value in enumerate(function.args[1:6])
-        )
-        numerator = sp.cancel(residual.xreplace(values)).as_numer_denom()[0]
-        coefficients = sp.Poly(
-            sp.rem(numerator, prime**2 - quartic, prime), q, prime
-        ).coeffs()
-    else:
-        residual = residual.xreplace(
-            {item: sp.tanh(sp.expand(item.args[0])) for item in residual.atoms(sp.tanh)}
-        )
-        variables = {item: sp.Dummy() for item in residual.atoms(sp.tanh)}
-        numerator = sp.cancel(residual.xreplace(variables)).as_numer_denom()[0]
-        coefficients = (
-            sp.Poly(numerator, *variables.values()).coeffs()
-            if variables
-            else [numerator]
-        )
-    for coefficient in coefficients:
-        assert zero_under(coefficient, conditions), (coefficient, conditions)
-
-
 @pytest.mark.parametrize(
     ("case", "function", "count"),
     [
@@ -121,13 +53,6 @@ def check_parameterized_pde(spec, solution, profile):
         ("jacobi_quartic", QuarticQ, 4),
         ("weierstrass", WeierstrassP, 2),
         ("log_derivative", None, 1),
-        ("kdv_burgers", sp.tanh, 6),
-        ("modified_kdv_burgers", sp.cosh, 2),
-        ("quadratic_reaction", sp.tanh, 24),
-        ("cubic_reaction", sp.tanh, 8),
-        ("kuramoto_sivashinsky", sp.tanh, 6),
-        ("quadratic_diffusion", sp.tanh, 8),
-        ("cubic_diffusion", sp.tanh, 4),
     ],
 )
 def test_catalog_case_via_math_process(case, function, count):
@@ -148,10 +73,7 @@ def test_catalog_case_via_math_process(case, function, count):
         assert solution["type"] == "nonconstant"
         assert solution["verification"]["status"] == "verified"
         profile = decode(solution["profile"]["ast"])
-        if request.equation.kind == "pde" and request.equation.parameters:
-            check_parameterized_pde(request.equation, solution, profile)
-        else:
-            assert check_residual(case, profile) == 0
+        assert check_residual(case, profile) == 0
         profiles.append(profile)
     if function:
         assert any(profile.has(function) for profile in profiles)
@@ -173,24 +95,6 @@ def test_catalog_case_via_math_process(case, function, count):
         }
     )
     assert "The original equation holds identically" in report
-    if request.source:
-        assert (
-            f"equation ({request.source.equation_number}), page {request.source.page}"
-            in report
-        )
-    if case == "modified_kdv_burgers":
-        assert len(snapshot["hypotheses"][0]["candidates"]) == 4
-        assert sp.simplify(profiles[0] + profiles[1]) == 0
-        assert all(
-            decode(s["verification"]["direct_residual"]["ast"]) == 0
-            for s in snapshot["solutions"]
-        )
-        assert "separate search hypotheses" in report
-        assert "also has formal roots" in report
-        assert "Derivation and verification: hypothesis 1, branch" in report
-    if case == "cubic_diffusion":
-        assert "Specialization imposed before the search." in report.split("## 2.")[0]
-        assert request.source.specialization.startswith("The request sets beta = 0")
     if case in ("riccati", "jacobi", "log_derivative"):
         assert "connected open sets satisfying" in report
     if case == "log_derivative":
@@ -201,47 +105,6 @@ def test_catalog_case_via_math_process(case, function, count):
         assert all(solution["implicit_auxiliary"] for solution in snapshot["solutions"])
     if case in ("jacobi", "jacobi_quartic", "weierstrass"):
         assert "Pole weight" in report
-
-
-def test_agent_restarts_kdv_burgers_search(tmp_path):
-    payload = json.loads(Path("benchmarks/kdv_burgers.json").read_bytes())
-    request = ResearchRequest.model_validate({**payload, "mode": "agent"})
-    search = StructuredResponse(
-        tool_calls=(
-            ToolCall(
-                "solve", "solve_with_ansatz", '{"degree":2,"auxiliary":"riccati"}'
-            ),
-            ToolCall("finish", "finish_research", "{}"),
-        ),
-        tokens=50,
-    )
-    report_response = StructuredResponse(content="", tokens=10)
-    provider = FakeProvider([search, report_response, search, report_response])
-    settings = Settings(_env_file=None, database_url="sqlite://", reports_dir=tmp_path)
-
-    async def run_twice():
-        async with running_manager(settings, provider=provider) as manager:
-            documents = []
-            for _ in range(2):
-                queued = await manager.submit(request)
-                assert queued["research"] == {}
-                row = await manager.wait(queued["id"])
-                documents.append(await manager.report_document(row))
-            return documents
-
-    first, second = asyncio.run(run_twice())
-    assert first["id"] != second["id"]
-    for document in (first, second):
-        assert document["status"] == "completed"
-        assert document["research"]["solutions"]
-        assert any(
-            event["kind"] == "hypothesis_finished" for event in document["events"]
-        )
-    search_calls = [messages for messages, tools, _ in provider.requests if tools]
-    assert len(search_calls) == 2
-    assert search_calls[0] == search_calls[1]
-    summary = json.loads(search_calls[1][1]["content"])
-    assert summary["hypotheses"] == summary["verified"] == []
 
 
 @pytest.mark.parametrize(

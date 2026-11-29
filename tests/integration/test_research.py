@@ -144,11 +144,17 @@ def test_fake_harness_deduplicates_recovers_and_uses_only_proofs():
     ]
     assert sum(kind == "hypothesis_duplicate" for kind, _, _ in events) == 1
     state = events[-1][2]
-    assert len(state["hypotheses"]) == 2
+    assert len(state["hypotheses"]) == 3
+    assert state["hypothesis_coverage"] == {
+        "required": 2,
+        "evaluated": 2,
+        "reason": None,
+    }
+    assert any(kind == "coverage_hypothesis_selected" for kind, _, _ in events)
     assert any(item["type"] == "nonconstant" for item in state["solutions"])
     assert state["usage"] == {
         "agent_steps": 3,
-        "tool_calls": 7,
+        "tool_calls": 8,
         "tokens": 429,
         "model": "fake-model",
     }
@@ -175,14 +181,68 @@ def test_fake_harness_deduplicates_recovers_and_uses_only_proofs():
     assert "Q' = Q^2 - Q" in guide
     assert "A fractional p cannot be rounded" in guide
     assert "weierstrass:" not in guide
-    assert "log_derivative family uses" not in guide
+    assert "log_derivative family uses" in guide
     writer_messages, writer_tools, _ = provider.requests[-1]
     assert writer_tools == []
     assert "incorrect claim" not in writer_messages[1]["content"]
-    evidence = json.loads(writer_messages[1]["content"])
-    assert evidence["verified_counts"] == {"constant": 2, "nonconstant": 1}
+    draft = writer_messages[1]["content"]
+    assert "## 1. Original equation" in draft
+    assert "## 5. Verified particular solutions" in draft
+    assert r"\mathcal{R} \equiv 0" in draft
+    assert draft.count("**Nonconstant particular solution") == 1
+    assert draft.count("**Constant particular solution") == 2
     assert state["report_narrative"]["status"] == "written"
     assert state["report_narrative"]["model"] == "fake-writer"
+
+
+def test_agent_reports_coverage_shortfall_for_equivalent_logistic_trials():
+    request = ResearchRequest.model_validate(
+        {
+            "mode": "agent",
+            "equation": {
+                "kind": "ode",
+                "dependent": "y",
+                "independent": ["z"],
+                "expression": "y1 - y**2 + y",
+            },
+            "target_solution_types": ["nonconstant"],
+            "auxiliary_equations": ["logistic"],
+            "search_budget": {"max_degree": 1},
+        }
+    )
+    provider = FakeProvider(
+        [
+            StructuredResponse(
+                tool_calls=(
+                    ToolCall("poly", "solve_with_ansatz", '{"degree":1}'),
+                    ToolCall(
+                        "log",
+                        "solve_with_ansatz",
+                        '{"degree":1,"family":"log_derivative"}',
+                    ),
+                    ToolCall("finish", "finish_research", "{}"),
+                )
+            )
+        ]
+    )
+    events = []
+    result = asyncio.run(
+        conduct(
+            request,
+            Settings().limits(request.search_budget),
+            capture(events),
+            MathProcess(),
+            provider,
+        )
+    )
+    assert result == ("completed", "hypothesis_coverage_limited")
+    research = events[-1][2]
+    assert len(research["hypotheses"]) == 2
+    assert research["hypothesis_coverage"] == {
+        "required": 2,
+        "evaluated": 1,
+        "reason": "allowed_trials_exhausted",
+    }
 
 
 def test_agent_budget_and_missing_configuration():

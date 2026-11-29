@@ -143,10 +143,20 @@ class ResearchRequest(DTO):
     )
 
     auxiliary_equations: list[AuxiliaryId] = Field(
-        default_factory=lambda: ["logistic"], min_length=1, max_length=4
+        default_factory=lambda data: (
+            ["logistic", "jacobi"] if data["mode"] == "agent" else ["logistic"]
+        ),
+        min_length=1,
+        max_length=4,
     )
     ansatz_families: list[AnsatzFamily] = Field(
-        default_factory=lambda: ["polynomial"], min_length=1, max_length=2
+        default_factory=lambda data: (
+            ["polynomial", "log_derivative"]
+            if data["mode"] == "agent"
+            else ["polynomial"]
+        ),
+        min_length=1,
+        max_length=2,
     )
     auxiliary_parameters: AuxiliaryParameters = Field(
         default_factory=AuxiliaryParameters

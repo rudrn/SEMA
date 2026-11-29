@@ -69,7 +69,7 @@ def _manager(request: Request) -> RunManager:
 
 
 async def _require(manager: RunManager, run_id: UUID) -> dict:
-    row = await manager.db(manager.repository.get, str(run_id))
+    row = await manager.get(str(run_id))
     if row is None:
         raise HTTPException(404, "run not found")
     return row
@@ -113,7 +113,9 @@ def create_app(
     async def run_status(run_id: UUID, request: Request) -> dict:
         row = await _require(_manager(request), run_id)
         result = {
-            key: value for key, value in row.items() if key not in {"input", "research"}
+            key: value
+            for key, value in row.items()
+            if key not in {"input", "research", "events", "protocol", "source"}
         }
         research = row["research"]
         return {
@@ -136,7 +138,7 @@ def create_app(
     async def report(
         run_id: UUID,
         request: Request,
-        format: Literal["markdown", "json", "pdf"] = "markdown",
+        format: Literal["markdown", "json", "typst", "pdf"] = "markdown",
     ) -> Response:
         manager = _manager(request)
         row = await _require(manager, run_id)
@@ -144,11 +146,14 @@ def create_app(
             raise HTTPException(409, "report is available after the run finishes")
         if format == "json":
             return JSONResponse(await manager.report_document(row))
-        extension = "pdf" if format == "pdf" else "md"
+        extension, media_type = {
+            "markdown": ("md", "text/markdown"),
+            "typst": ("typ", "text/plain"),
+            "pdf": ("pdf", "application/pdf"),
+        }[format]
         path = await manager.published_report(row, extension)
         if path is None:
             raise HTTPException(503, f"{format.upper()} export is unavailable")
-        media_type = "application/pdf" if format == "pdf" else "text/markdown"
         return FileResponse(path, media_type=media_type, filename=path.name)
 
     @application.post("/v1/runs/{run_id}/cancel")
@@ -176,14 +181,12 @@ def create_app(
             loop = asyncio.get_running_loop()
             heartbeat = loop.time() + 10
             while not await request.is_disconnected():
-                items = await manager.db(
-                    manager.repository.events, identity, cursor, 100
-                )
+                items = await manager.events(identity, cursor, 100)
                 for item in items:
                     cursor = item["sequence"]
                     data = json.dumps(item, ensure_ascii=False, separators=(",", ":"))
                     yield f"id: {cursor}\nevent: {item['kind']}\ndata: {data}\n\n"
-                row = await manager.db(manager.repository.get, identity)
+                row = await manager.get(identity)
                 if row is None or (
                     row["finished_at"] and cursor >= row["last_event_sequence"]
                 ):

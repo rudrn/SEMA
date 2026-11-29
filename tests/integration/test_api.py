@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 from contextlib import asynccontextmanager
@@ -17,7 +18,9 @@ from sema.application.run_manager import RunManager
 from sema.config import Settings
 from sema.llm.base import StructuredResponse, ToolCall
 from sema.llm.fake import FakeProvider
-from sema.reporting.files import report_path
+from sema.reporting import files as report_files
+from sema.reporting.files import archive_path, report_path
+from sema.reporting.pdf import PDFExportError
 from sema.storage.database import acquire_scheduler, open_database
 from sema.storage.repository import SQLiteRepository
 
@@ -46,7 +49,7 @@ async def wait_for(client, url, status):
             await asyncio.sleep(0.03)
 
 
-def test_report_paths_group_runs_of_the_same_equation(tmp_path):
+def test_report_paths_replace_by_equation_name(tmp_path):
     equation = {**PAYLOAD["equation"], "name": "../Fisher KPP"}
     first = report_path(tmp_path, {"id": str(uuid4()), "input": {"equation": equation}})
     equivalent = {
@@ -57,20 +60,14 @@ def test_report_paths_group_runs_of_the_same_equation(tmp_path):
     second = report_path(
         tmp_path, {"id": str(uuid4()), "input": {"equation": equivalent}}
     )
-    assert first.parent == second.parent
-    assert first.parent.parent == tmp_path
-    assert first.name.startswith("fisher-kpp--")
-    assert first != second
-
-    other = {**equation, "expression": "ut-uxx"}
-    third = report_path(tmp_path, {"id": str(uuid4()), "input": {"equation": other}})
-    assert third.parent != first.parent
+    assert first == second == tmp_path / "fisher-kpp.pdf"
 
     unnamed = {**equation, "name": None, "expression": "ut-uxx"}
     fallback = report_path(
         tmp_path, {"id": str(uuid4()), "input": {"equation": unnamed}}
     )
-    assert fallback.parent.name.startswith("pde-ut-minus-uxx--")
+    assert fallback.parent == tmp_path
+    assert fallback.name.startswith("pde-ut-minus-uxx--")
 
 
 @pytest.mark.parametrize("mode", ["deterministic", "agent"])
@@ -109,7 +106,10 @@ def test_http_fisher_report_and_sse_replay(tmp_path, mode):
         )
         async with app_client(settings, provider=provider) as client:
             assert (await client.get("/health")).json() == {"status": "ok"}
-            response = await client.post("/v1/runs", json={**PAYLOAD, "mode": mode})
+            response = await client.post(
+                "/v1/runs",
+                json={**PAYLOAD, "mode": mode, "search_budget": {"max_degree": 2}},
+            )
             assert response.status_code == 202
             assert response.json()["status"] == "pending"
             run_id = response.json()["run_id"]
@@ -126,14 +126,14 @@ def test_http_fisher_report_and_sse_replay(tmp_path, mode):
                 await client.get(url + "/report", params={"format": "json"})
             ).json()
             assert report["research"]["analysis"]["logistic_degrees"] == [2]
-            assert report["protocol"] == {"research": 6, "report": 8}
+            assert report["protocol"] == {"research": 9, "report": 11}
             assert len(report["source"]["source_sha256"]) == 64
             assert [event["kind"] for event in report["events"][:3]] == [
                 "run_created",
                 "run_started",
                 "equation_analyzed",
             ]
-            assert report["events"][1]["payload"]["research_protocol_version"] == 6
+            assert report["events"][1]["payload"]["research_protocol_version"] == 9
             assert report["events"][1]["payload"]["source"] == report["source"]
             assert report["events"][-1]["kind"] == "run_finished"
             markdown_report = (await client.get(url + "/report")).text
@@ -148,8 +148,8 @@ def test_http_fisher_report_and_sse_replay(tmp_path, mode):
             ]
             locations = [markdown_report.index(section) for section in section_order]
             assert locations == sorted(locations)
-            assert "Report protocol version 8." in markdown_report
-            assert "Research protocol version 6." in markdown_report
+            assert "Report protocol version 11." in markdown_report
+            assert "Research protocol version 9." in markdown_report
             assert report["source"]["source_sha256"] in markdown_report
             problem = markdown_report[locations[0] : locations[1]]
             assert "u_{xx}" in problem
@@ -176,17 +176,14 @@ def test_http_fisher_report_and_sse_replay(tmp_path, mode):
                 for paragraph in report["research"]["report_narrative"][
                     "sections"
                 ].values():
-                    assert paragraph not in markdown_report
-                assert (
-                    "A separate draft commentary by `fake-report-writer`"
-                    in markdown_report
-                )
+                    assert paragraph in markdown_report
+                assert "Editorial overviews by `fake-report-writer`" in markdown_report
             else:
                 assert "report_narrative" not in report["research"]
             pdf = await client.get(url + "/report", params={"format": "pdf"})
             assert pdf.status_code == 200
             assert pdf.headers["content-type"] == "application/pdf"
-            assert f"fisher-kpp--{run_id}.pdf" in pdf.headers["content-disposition"]
+            assert f"{run_id}.pdf" in pdf.headers["content-disposition"]
             assert pdf.content.startswith(b"%PDF-")
             assert pdf.content.rstrip().endswith(b"%%EOF")
             assert (await client.post(url + "/cancel")).status_code == 409
@@ -204,41 +201,53 @@ def test_http_fisher_report_and_sse_replay(tmp_path, mode):
                 url + "/events", headers={"Last-Event-ID": "invalid"}
             )
             assert invalid.status_code == 422
-        path = report_path(settings.reports_dir, report)
+        path = archive_path(settings.report_archive_dir, report["id"], "md")
         assert path.read_text(encoding="utf-8") == markdown_report
-        assert (
-            json.loads(path.with_suffix(".input.json").read_bytes()) == report["input"]
-        )
         evidence = json.loads(path.with_suffix(".json").read_bytes())
+        assert path.parent == settings.report_archive_dir
+        assert evidence["input"] == report["input"]
         assert evidence["source"] == report["source"]
         assert evidence["research"]["solutions"] == solutions
-        assert "report_narrative" not in evidence["research"]
-        draft = path.with_suffix(".commentary.md")
-        if mode == "agent":
-            body = draft.read_text()
-            assert body.startswith("# Draft commentary")
-            for paragraph in report["research"]["report_narrative"][
-                "sections"
-            ].values():
-                assert paragraph in body
-        else:
-            assert not draft.exists()
-        pdf_path = path.with_suffix(".pdf")
+        assert evidence["research"] == report["research"]
+        visible_pdf = report_path(settings.reports_dir, report)
+        visible_typst = report_path(settings.reports_dir, report, "typ")
+        assert set(visible_pdf.parent.iterdir()) == {visible_pdf, visible_typst}
+        pdf_path = archive_path(settings.report_archive_dir, report["id"], "pdf")
+        typst_path = archive_path(settings.report_archive_dir, report["id"], "typ")
+        assert set(path.parent.iterdir()) == {
+            path,
+            path.with_suffix(".json"),
+            typst_path,
+            pdf_path,
+        }
+        assert visible_pdf.read_bytes() == pdf_path.read_bytes()
+        assert visible_typst.read_bytes() == typst_path.read_bytes()
+        assert "#set page(" in typst_path.read_text()
+        with sqlite3.connect(tmp_path / "sema.db") as database:
+            assert database.execute("SELECT count(*) FROM runs").fetchone() == (0,)
+            assert database.execute(
+                "SELECT count(*) FROM research_events"
+            ).fetchone() == (0,)
         assert pdf_path.read_bytes() == pdf.content
-        path.write_text(markdown_report + "\nManual note.\n", encoding="utf-8")
+        with typst_path.open("a", encoding="utf-8") as source:
+            source.write("\nManual note.\n")
         pdf_path.unlink()
         async with app_client(settings) as client:
             assert (await client.get(url)).json()["status"] == "completed"
             assert (await client.get(url + "/solutions")).json()[
                 "solutions"
             ] == solutions
-            assert path.read_text(encoding="utf-8").endswith("Manual note.\n")
-            assert (await client.get(url + "/report")).text == path.read_text()
+            assert (await client.get(url + "/report")).text == markdown_report
+            downloaded = await client.get(url + "/report?format=typst")
+            assert downloaded.status_code == 200
+            assert downloaded.content == typst_path.read_bytes()
+            assert downloaded.text.endswith("Manual note.\n")
             assert not pdf_path.exists()
             regenerated = await client.get(url + "/report", params={"format": "pdf"})
             assert regenerated.status_code == 200
             assert pdf_path.read_bytes().startswith(b"%PDF-")
             assert pdf_path.read_bytes() != pdf.content
+            assert visible_pdf.read_bytes() == pdf.content
 
     asyncio.run(scenario())
 
@@ -306,8 +315,46 @@ def test_http_validation_pending_and_active_cancel(tmp_path):
             assert (await client.get(first + "/solutions")).json()["solutions"] == []
             for url in (first, queued):
                 info = {"id": url.rsplit("/", 1)[-1], "input": PAYLOAD}
-                path = report_path(settings.reports_dir, info)
+                path = archive_path(settings.report_archive_dir, info["id"], "md")
                 assert "Status **run cancelled**" in path.read_text(encoding="utf-8")
+
+    asyncio.run(scenario())
+
+
+def test_export_failure_keeps_sql_until_retry(tmp_path, monkeypatch):
+    settings = Settings(
+        database_url=None, data_dir=tmp_path, reports_dir=tmp_path / "reports"
+    )
+    original_render = report_files.render_pdf
+
+    def fail_pdf(_content):
+        raise PDFExportError("test converter failure")
+
+    async def scenario():
+        monkeypatch.setattr(report_files, "render_pdf", fail_pdf)
+        async with app_client(settings) as client:
+            run_id = (await client.post("/v1/runs", json=PAYLOAD)).json()["run_id"]
+            url = f"/v1/runs/{run_id}"
+            await wait_for(client, url, "completed")
+            assert (await client.get(url + "/report?format=pdf")).status_code == 503
+            with sqlite3.connect(tmp_path / "sema.db") as database:
+                assert database.execute("SELECT count(*) FROM runs").fetchone() == (1,)
+                assert (
+                    database.execute("SELECT count(*) FROM research_events").fetchone()[
+                        0
+                    ]
+                    > 0
+                )
+
+            monkeypatch.setattr(report_files, "render_pdf", original_render)
+            assert (await client.get(url + "/report?format=pdf")).status_code == 200
+            with sqlite3.connect(tmp_path / "sema.db") as database:
+                assert database.execute("SELECT count(*) FROM runs").fetchone() == (0,)
+                assert database.execute(
+                    "SELECT count(*) FROM research_events"
+                ).fetchone() == (0,)
+            document = (await client.get(url + "/report?format=json")).json()
+            assert document["events"][-1]["kind"] == "run_finished"
 
     asyncio.run(scenario())
 
@@ -331,18 +378,18 @@ def test_restart_interrupts_running_and_recovers_pending(tmp_path):
         manager = RunManager(repo, settings)
         await manager.start()
         try:
-            row = await manager.db(repo.get, running)
+            row = await manager.get(running)
             assert row["status"] == "interrupted"
-            path = report_path(settings.reports_dir, row)
+            path = archive_path(settings.report_archive_dir, row["id"], "md")
             assert "Status **run interrupted**" in path.read_text(encoding="utf-8")
-            old_row = await manager.db(repo.get, previous)
+            old_row = await manager.get(previous)
             assert old_row["status"] == "completed"
-            old_path = report_path(settings.reports_dir, old_row)
-            assert not old_path.exists()
+            old_path = archive_path(settings.report_archive_dir, old_row["id"], "md")
+            assert old_path.exists()
             assert (await asyncio.wait_for(manager.wait(pending), 10))[
                 "status"
             ] == "completed"
-            assert not old_path.exists()
+            assert old_path.exists()
         finally:
             await manager.close()
 
@@ -400,10 +447,12 @@ def test_cli_same_use_case_and_missing_key(tmp_path):
         )
         result = json.loads(process.stdout)
         assert result["status"] == expected
-        saved_report = report_path(tmp_path / "reports", result)
+        saved_report = archive_path(tmp_path / "run-reports", result["id"], "md")
         label = "search completed" if expected == "completed" else "run failed"
         assert f"Status **{label}**" in saved_report.read_text(encoding="utf-8")
-        assert saved_report.with_suffix(".pdf").read_bytes().startswith(b"%PDF-")
+        assert (
+            report_path(tmp_path / "reports", result).read_bytes().startswith(b"%PDF-")
+        )
         if mode == "agent":
             assert "DEEPSEEK_API_KEY" in result["reason"]
 
@@ -416,7 +465,5 @@ def test_cli_same_use_case_and_missing_key(tmp_path):
         check=True,
     )
     path = Path(process.stdout.strip())
-    assert path.parent.parent == tmp_path / "reports"
-    assert path.parent.name.startswith("fisher-kpp--")
-    assert path.stem.startswith("fisher-kpp--")
+    assert path == tmp_path / "reports" / "fisher-kpp.pdf"
     assert path.read_bytes().startswith(b"%PDF-")

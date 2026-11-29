@@ -38,6 +38,11 @@ Parameters to determine from the coefficient system: {% for name in equation.sol
 {% endif %}
 ## 2. Change of variables
 
+{% if narrative.get("status") == "written" %}
+**Editorial overview.** {{ plain_prose(narrative.sections.reduction) }}
+
+{% endif %}
+
 {% if not reduced %}
 {% if analysis.get('phase_origin') == 'unselected' %}
 The request left the profile phase unspecified. The run had no selected phase for a nonconstant ansatz. Constant candidates can be checked directly in the original PDE.
@@ -48,7 +53,7 @@ The run ended before the reduced equation was obtained.
 {% else %}
 {% if equation.kind == 'pde' %}
 {% if selected_wave %}
-The input left the phase unspecified. {% if selected_wave.origin == 'agent' %}The agent selected{% else %}The deterministic strategy selected{% endif %} an affine phase as a search hypothesis. Its coefficients are symbolic unknowns in the coefficient system.
+The input left the phase unspecified. {% if selected_wave.origin == 'agent' %}The agent selected{% elif selected_wave.origin == 'coverage' %}The coverage policy selected{% else %}The deterministic strategy selected{% endif %} an affine phase as a search hypothesis. Its coefficients are symbolic unknowns in the coefficient system.
 
 {% endif %}
 For a traveling-wave profile, assume that points with the same phase share the same value of ${{ symbol(equation.dependent) }}$.
@@ -110,6 +115,11 @@ Conditions on the original parameters {{ conditions(analysis.conditions) }}.
 {% endif %}
 {% endif %}
 ## 3. Dominant balance and ansatz degree
+
+{% if narrative.get("status") == "written" %}
+**Editorial overview.** {{ plain_prose(narrative.sections.balance) }}
+
+{% endif %}
 
 
 {% if not reduced %}
@@ -179,19 +189,59 @@ The remaining positive integer candidates {{ orders | join(', ') }} guide the ch
 {% else %}
 The real-amplitude analysis supplied no positive integer pole order. Complex leading amplitudes at complex poles fall outside this test.
 {% if research.get('hypotheses') %}
-The ansatz weights evaluated below are separate search hypotheses within the request budget.
+The ansatz weights evaluated below are separate search hypotheses within the enabled scope.
 {% endif %}
 
 {% endif %}
+{% set weights = research.get('hypotheses', []) | map(attribute='degree') | unique | sort %}
+{% set scope = namespace(outside=[], untested=[]) %}
+{% for weight in orders %}
+{% if report.get('limits') and weight > report.limits.max_degree %}
+{% set scope.outside = scope.outside + [weight] %}
+{% elif weight not in weights %}
+{% set scope.untested = scope.untested + [weight] %}
+{% endif %}
+{% endfor %}
+{% if weights %}
+Attempted ansatz weights {{ weights | join(', ') }}.
+{% endif %}
+{% if scope.outside %}
+Balance weights above the configured degree limit {{ scope.outside | join(', ') }}.
+{% endif %}
+{% if scope.untested %}
+Other untested balance weights {{ scope.untested | join(', ') }}.
+{% endif %}
+
 {% endif %}
 ## 4. Ansatz, coefficient system, and verification
+
+{% if narrative.get("status") == "written" %}
+**Editorial overview.** {{ plain_prose(narrative.sections.method) }}
+
+{% endif %}
 
 
 {% if research.get('hypotheses') %}
 {% for hypothesis in research.hypotheses %}
+{% if hypothesis.status == 'verified' %}
 {% set hypothesis_number = loop.index %}
 {% include 'report/hypothesis.md.j2' %}
+{% endif %}
 {% endfor %}
+{% set unsuccessful = research.hypotheses | rejectattr('status', 'equalto', 'verified') | list %}
+{% if unsuccessful %}
+### Trials without a verified solution
+
+| Hypothesis | Auxiliary law | Family | Weight | Result |
+| --- | --- | --- | ---: | --- |
+{% for hypothesis in research.hypotheses %}
+{% if hypothesis.status != 'verified' %}
+{% set detail = hypothesis.get('result', {}).get('reason') %}
+| {{ loop.index }} | {{ code(hypothesis.auxiliary) }} | {{ code(hypothesis.get('family', 'polynomial')) }} | {{ hypothesis.degree }} | {{ statuses.get(hypothesis.status, hypothesis.status) }}{% if detail %}. {{ plain_prose(reasons.get(detail, detail)) }}{% endif %} |
+{% endif %}
+{% endfor %}
+
+{% endif %}
 {% else %}
 The run log contains no evaluated hypotheses.
 
@@ -219,7 +269,7 @@ Python {{ code(source.python) }}, SymPy {{ code(source.sympy) }}, SEMA {{ code(s
 Git commit {{ code(source.git_commit) }}{% if source.checkout_modified %} with local source changes{% endif %}.
 {% endif %}
 Source SHA-256 {{ code(source.source_sha256) }}.
-The paired input JSON records the normalized request. The evidence JSON records the effective limits and symbolic results.
+The run JSON available through the API records the normalized request, effective limits, and symbolic results.
 {% elif report.get('protocol') %}
 Source revision was unavailable in the recorded run.
 {% endif %}
@@ -227,15 +277,26 @@ Source revision was unavailable in the recorded run.
 This archival run predates compatibility screening for dominant balances. A fresh run applies the current screening.
 {% endif %}
 {% set usage = research.get('usage', {}) %}
+{% if research.get('hypothesis_coverage') %}
+{% set coverage = research.hypothesis_coverage %}
+{% if coverage.get('planned') is not none %}
+The solver attempted **{{ coverage.attempted }}** of the **{{ coverage.planned }}** distinct nonconstant hypotheses in the search and evaluated {{ coverage.evaluated }} coefficient systems.
+{% else %}
+The solver evaluated **{{ coverage.evaluated }} distinct nonconstant hypotheses** against a minimum of {{ coverage.required }}.
+{% endif %}
+{% if coverage.reason %}
+**Coverage limit.** {{ reasons.get(coverage.reason, code(coverage.reason)) }}.
+{% endif %}
+{% endif %}
 The run used {{ usage.get('tool_calls', 0) }} tool calls, {{ usage.get('agent_steps', 0) }} agent steps, and {{ usage.get('tokens', 0) }} tokens.
 {% if narrative.get('status') == 'written' %}
-A separate draft commentary by {{ code(narrative.get('model') or 'the configured model') }} used {{ narrative.tokens }} of the reported tokens.
+Editorial overviews by {{ code(narrative.get('model') or 'the configured model') }} used {{ narrative.tokens }} of the reported tokens.
 {% elif narrative %}
 Report commentary unavailable ({{ code(narrative.reason) }}).
 {% endif %}
 {% if report.get('limits') %}
 {% set limits = report.limits %}
-The search was limited to degree {{ limits.max_degree }}, {{ '%g' | format(limits.run_seconds) }} s per run, and {{ '%g' | format(limits.tool_seconds) }} s per operation.
+The search scope includes weights through {{ limits.max_degree }} with {{ '%g' | format(limits.tool_seconds) }} s per mathematical operation.{% if limits.run_seconds is not none %} The run time limit was {{ '%g' | format(limits.run_seconds) }} s.{% endif %}
 {% endif %}
 {% if usage.get('model') %}
 Model {{ code(usage.model) }}.
@@ -244,6 +305,11 @@ Model {{ code(usage.model) }}.
 These conclusions cover the verified particular solutions and the ansatz degrees explored in this run.
 
 ## 5. Verified particular solutions
+
+{% if narrative.get("status") == "written" %}
+**Editorial overview.** {{ plain_prose(narrative.sections.outcome) }}
+
+{% endif %}
 
 
 {% if solutions %}
@@ -256,7 +322,7 @@ The final list contains {{ solutions | length }} verified entries after the impl
 $${{ profile_name }} = {{ solution.profile.latex }}$$
 
 {% if solution.get('id') in proof_locations %}
-Derivation and verification: {{ proof_locations[solution.id] }}.
+Derivation and verification: {{ proof_locations[solution.id] | join("; ") }}.
 {% endif %}
 {% include 'report/domain.md.j2' %}
 {% if not solution.get('interval') and not solution.get('coordinate_exclusions') %}

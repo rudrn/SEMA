@@ -10,3 +10,78 @@
 #show quote: set text(fill: accent)
 #set table(stroke: (bottom: 0.4pt + rgb("#d4dfe4")), inset: (x: 7pt, y: 5pt))
 #show table.header: set text(weight: "bold")
+
+// Keep grouped factors, fractions, powers, and function arguments together.
+#let math-parts(body) = {
+  let parts = ()
+  let term = []
+  let has-operand = false
+  let operator = false
+  for item in body.fields().at("children", default: (body,)) {
+    let value = item.fields().at("text", default: "")
+    if value in ("+", "−", "=", "≠", "≤", "≥", "<", ">") and has-operand and not operator {
+      parts.push(term)
+      term = []
+    }
+    term += item
+    if item.func() != [ ].func() {
+      operator = value in ("+", "−", "=", "≠", "≤", "≥", "<", ">")
+      has-operand = true
+    }
+  }
+  parts.push(term)
+  parts
+}
+
+#let math-line(body) = box(math.equation(block: false, math.display(body)))
+
+#let wrap-math(body, width) = {
+  let indent = calc.min(text.size, width / 10)
+  let lines = ()
+  let line = []
+  for part in math-parts(body) {
+    let available = if lines.len() == 0 { width } else { width - indent }
+    if line != [] and measure(math-line(line + part)).width > available {
+      lines.push(line)
+      line = []
+    }
+    line += part
+  }
+  lines.push(line)
+  let rows = lines.enumerate().map(((index, line)) => {
+    let inset = if index == 0 { 0pt } else { indent }
+    let available = width - inset
+    let formula = math-line(line)
+    let natural = measure(formula).width
+    if natural > available {
+      formula = text(size: text.size * (available.to-absolute() / natural.to-absolute()), formula)
+    }
+    pad(left: inset, formula)
+  })
+  stack(spacing: 0.75em, ..rows)
+}
+
+#show math.equation.where(block: true): it => layout(size => {
+  if measure(math-line(it.body)).width <= size.width {
+    it
+  } else {
+    wrap-math(it.body, size.width)
+  }
+})
+
+// Formula-only cells may be narrower than a page. Preserve normal table sizing
+// and use the cell's allocated width when its contents are laid out.
+#show table.cell: it => {
+  let body = it.body
+  if body.func() == math.equation and not body.block {
+    pad(y: 5pt, layout(size => {
+      if measure(body).width <= size.width {
+        body
+      } else {
+        wrap-math(body.body, size.width)
+      }
+    }))
+  } else {
+    it
+  }
+}

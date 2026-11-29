@@ -1,13 +1,13 @@
 {% set degree = hypothesis.degree %}
 {% set attempt = hypothesis.get('result', {}) %}
-### Hypothesis {{ hypothesis_number }}. {{ hypothesis.auxiliary | capitalize }}, {{ 'degree' if hypothesis.auxiliary in ['logistic', 'riccati'] else 'weight' }} $N={{ degree }}$
+### Hypothesis {{ hypothesis_number }}. {{ hypothesis.auxiliary | capitalize }}, {{ code(hypothesis.get('family','polynomial')) }}, {{ 'degree' if hypothesis.auxiliary in ['logistic', 'riccati'] else 'weight' }} $N={{ degree }}$
 
 {% for result in attempt.get('components', [attempt]) %}
 {% if attempt.get('components') %}
 #### Component {{ loop.index }}
 {% endif %}
 
-{% if not result.get('ansatz') %}
+{% if result.get('status') != 'verified' or not result.get('ansatz') %}
 Computation result **{{ statuses.get(result.get('status', hypothesis.status), result.get('status', hypothesis.status)) }}**.
 
 {% if result.get('reason') %}
@@ -65,10 +65,12 @@ Exact degree requires $a_{ {{- degree -}} }\ne 0$.
 Apply the phase derivative repeatedly to $F$.
 
 {% for derivative in result.get('ansatz_derivative_steps', []) %}
-- $D^{ {{- derivative.order -}} }F = {{ derivative.value.latex }}$
+$$D^{ {{- derivative.order -}} }F = {{ derivative.value.latex }}$$
+
 {% else %}
 {% for derivative in result.get('ansatz_derivatives', []) %}
-- $D^{ {{- loop.index -}} }F = {{ derivative.latex }}$
+$$D^{ {{- loop.index -}} }F = {{ derivative.latex }}$$
+
 {% endfor %}
 {% endfor %}
 
@@ -96,6 +98,9 @@ The coefficient of ${{ obstruction.monomial.latex if obstruction.get('monomial')
 
 {% endif %}
 {% for solution in result.candidates %}
+{% if solution.verification.status != 'verified' %}
+- Branch {{ loop.index }}. **{{ statuses.get(solution.verification.status, solution.verification.status) }}**. {{ reasons.get(solution.verification.reason, solution.verification.reason) }}.
+{% else %}
 #### Branch {{ loop.index }}
 
 {% set index = loop.index0 %}
@@ -139,6 +144,7 @@ $${{ profile_name }}={{ solution.profile.latex }}$$
 The original-equation substitution and coefficient cancellations coincide with branch {{ proof_branch }} above; they apply on this realization's stated domain.
 {% else %}
 {% include 'report/verification.md.j2' %}
+{% endif %}
 {% endif %}
 {% endfor %}
 {% set failures = grouped_failures(result.get('branch_failures', [])) %}

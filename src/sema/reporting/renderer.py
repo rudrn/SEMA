@@ -73,7 +73,9 @@ def _earlier_branch(
 ) -> int | None:
     current = candidates[index]
     for number, earlier in enumerate(candidates[:index], start=1):
-        if all(earlier.get(key) == current.get(key) for key in fields):
+        if earlier["verification"]["status"] == "verified" and all(
+            earlier.get(key) == current.get(key) for key in fields
+        ):
             return number
     return None
 
@@ -91,11 +93,13 @@ def markdown(report: dict) -> str:
         for component, part in enumerate(result.get("components", [result]), 1):
             for branch, _ in enumerate(part.get("candidates", []), 1):
                 item = next(summary, None)
-                if item:
+                if item and item["status"] == "verified":
                     section = f"hypothesis {number}"
                     if result.get("components"):
                         section += f", component {component}"
-                    proof_locations.setdefault(item["id"], f"{section}, branch {branch}")
+                    proof_locations.setdefault(item["id"], []).append(
+                        f"{section}, branch {branch}"
+                    )
     return templates.get_template("report/report.md.j2").render(
         report=report,
         solutions=solutions,
@@ -113,13 +117,4 @@ def markdown(report: dict) -> str:
         matching_powers=_matching_powers,
         grouped_failures=_grouped_failures,
         jet_latex=jet_latex,
-    )
-
-
-def commentary_markdown(report: dict) -> str | None:
-    narrative = report["research"].get("report_narrative", {})
-    if narrative.get("status") != "written":
-        return None
-    return templates.get_template("report/commentary.md.j2").render(
-        run_id=report["id"], narrative=narrative, code=_code, plain_prose=_plain_prose
     )

@@ -4,6 +4,8 @@ from collections import Counter
 from sema.templating import templates
 from sema.tools.executor import ToolExecutor
 
+from .strategy import evaluated_nonconstant_hypotheses, nonconstant_trials
+
 MAX_CONTEXT_BYTES = 12_000
 
 
@@ -37,6 +39,10 @@ def context(
         "equation": equation,
         "inspections": inspections,
         "targets": tools.request.target_solution_types,
+        "planned_nonconstant_hypotheses": len(nonconstant_trials(tools))
+        if "nonconstant" in tools.request.target_solution_types
+        else 0,
+        "evaluated_nonconstant_hypotheses": evaluated_nonconstant_hypotheses(tools),
         "max_degree": tools.limits.max_degree,
         "pole_orders": analysis.get(
             "pole_orders", analysis.get("logistic_degrees", [])
@@ -58,8 +64,12 @@ def context(
         "verified_counts": dict(
             Counter(item["type"] for item in state.solutions.values())
         ),
-        "remaining_steps": tools.limits.agent_steps - state.agent_steps,
-        "remaining_tools": tools.limits.tool_calls - state.tool_calls,
+        "remaining_steps": None
+        if tools.limits.agent_steps is None
+        else tools.limits.agent_steps - state.agent_steps,
+        "remaining_tools": None
+        if tools.limits.tool_calls is None
+        else tools.limits.tool_calls - state.tool_calls,
     }
     messages = [
         {"role": "system", "content": system_prompt},

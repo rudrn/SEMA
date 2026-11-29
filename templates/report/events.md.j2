@@ -28,6 +28,12 @@ Started hypothesis {{ code(payload.id) }} with auxiliary equation {{ code(payloa
 Hypothesis {{ code(payload.id) }} returned {{ payload.candidate_count }} candidates. Status **{{ statuses.get(payload.status, payload.status) }}**.
 {% elif event.kind == 'hypothesis_duplicate' %}
 Skipped duplicate hypothesis {{ code(payload.id) }}.
+{% elif event.kind == 'coverage_phase_selected' %}
+The coverage policy requested an affine phase for the remaining nonconstant trials.
+{% elif event.kind == 'coverage_hypothesis_selected' %}
+The exhaustive search selected {{ code(payload.auxiliary) }} with weight {{ payload.degree }} in the {{ code(payload.family) }} family.
+{% elif event.kind == 'agent_provider_unavailable' %}
+The model stopped responding. The symbolic search continued with the allowed hypotheses.
 {% elif event.kind == 'run_finished' %}
 The run ended with status **{{ statuses.get(payload.status, payload.status) }}**.
 {% endif %}

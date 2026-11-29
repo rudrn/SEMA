@@ -84,8 +84,13 @@ class ToolExecutor:
         await self.state.event("tool_error", name=name, code=code)
         return {"status": "error", "code": code}
 
-    async def dispatch(self, name: str, arguments: str) -> dict:
-        if self.state.tool_calls >= self.limits.tool_calls:
+    async def dispatch(
+        self, name: str, arguments: str, *, phase_origin: str | None = None
+    ) -> dict:
+        if (
+            self.limits.tool_calls is not None
+            and self.state.tool_calls >= self.limits.tool_calls
+        ):
             raise BudgetExhausted("tool_calls")
         self.state.tool_calls += 1
         if name not in TOOLS:
@@ -100,7 +105,7 @@ class ToolExecutor:
         data = self.state.analysis
         match name, args:
             case "select_traveling_wave", _:
-                return await self._select_wave()
+                return await self._select_wave(phase_origin or self.request.mode)
             case "analyze_equation", _:
                 return {
                     "status": data["status"],
@@ -186,7 +191,7 @@ class ToolExecutor:
                 return await self._solve(auxiliary, degree, family)
         raise RuntimeError("tool registry and dispatcher disagree")
 
-    async def _select_wave(self) -> dict:
+    async def _select_wave(self, origin: str) -> dict:
         name = "select_traveling_wave"
         if not self.needs_reduction:
             return await self._error(
@@ -216,7 +221,7 @@ class ToolExecutor:
             return await self._error(name, "unsupported_symbolic_phase_parameters")
         self.equation = effective.model_dump(mode="json", exclude={"name"})
         self.selected_wave = {
-            "origin": self.request.mode,
+            "origin": origin,
             "coefficients": wave,
             "unknowns": unknowns,
         }

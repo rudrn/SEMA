@@ -11,7 +11,7 @@ from sema.application.contracts import ResearchRequest
 from sema.application.ports import QueueFull
 from sema.bootstrap import running_manager
 from sema.config import Settings
-from sema.reporting.files import report_path
+from sema.reporting.files import archive_path, report_path
 from sema.reporting.renderer import markdown
 
 MAX_REQUEST_BYTES = 64 * 1024
@@ -34,9 +34,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--mode", choices=("deterministic", "agent"))
     parser.add_argument(
         "--format",
-        choices=("json", "markdown", "pdf"),
+        choices=("json", "markdown", "typst", "pdf"),
         default="markdown",
-        help="stdout format. The pdf option prints the generated file path",
+        help="stdout format. The typst and pdf options print the generated file path",
     )
     options = parser.parse_args(argv)
     try:
@@ -67,16 +67,22 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 2
-    if options.format == "pdf":
-        path = report_path(settings.reports_dir, result, "pdf")
-        if not path.is_file():
-            print("SEMA — PDF export is unavailable", file=sys.stderr)
+    if options.format in ("typst", "pdf"):
+        extension = "typ" if options.format == "typst" else "pdf"
+        path = report_path(settings.reports_dir, result, extension)
+        archive = archive_path(settings.report_archive_dir, result["id"], extension)
+        if (
+            not archive.is_file()
+            or not path.is_file()
+            or path.read_bytes() != archive.read_bytes()
+        ):
+            print(f"SEMA — {options.format} export is unavailable", file=sys.stderr)
             return 1
         print(path)
     elif options.format == "json":
         print(json.dumps(result, ensure_ascii=False, indent=2))
     else:
-        path = report_path(settings.reports_dir, result)
+        path = archive_path(settings.report_archive_dir, result["id"], "md")
         if path.is_file():
             sys.stdout.buffer.write(path.read_bytes())
         else:

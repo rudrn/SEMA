@@ -19,12 +19,15 @@ dated 10 November 2026.
 | (6) | [quadratic_diffusion.json](quadratic_diffusion.json) |
 | (7) | [cubic_diffusion.json](cubic_diffusion.json) |
 
-These cases use the same catalog test as the other symbolic benchmarks. The
-following command runs the seven PDE cases and the repeated agent request test.
+Run all seven cases through the standard research service and replace their
+Typst source files and PDFs under `reports/`.
 
 ```sh
-uv run pytest tests/integration/test_auxiliary_catalog.py -k 'burgers or reaction or sivashinsky or diffusion'
+.venv/bin/python tests/test_equation_reports.py
 ```
+
+Use pytest on the same file for an offline run with a fake provider and temporary
+output directories.
 
 Run one case directly with the CLI.
 
@@ -38,6 +41,10 @@ unknown in every case. Cases (4), (6), and (7) choose the wave number `k = 1`
 to keep their symbolic search within the test budget. Cases (1), (2), (3), and
 (5) retain `k > 0` as a symbolic wave number. The cases search for nonconstant
 profiles with the Riccati law or, for (2), the quartic `Q'^2 = Q^2 - Q^4`.
+In agent mode these inputs allow both the polynomial and logarithmic-derivative
+families. Agent runs attempt every admissible combination of law, family, and weight
+within each input’s declared degree range. The report lists trials without a
+verified result separately.
 
 Equation (7) uses the branch `beta = 0`, which is independent of the printed
 notation for the beta term. For the literal reading `beta*x*ux**2`,
