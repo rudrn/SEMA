@@ -154,8 +154,9 @@ def parse_equation(
 ) -> Equation:
     symbols = {name: sp.Symbol(name, real=True) for name in parameters}
     coordinates = tuple(sp.Symbol(name, real=True) for name in independent)
-    jet_names = {dependent: (0,) if wave is None else (0, 0)}
-    if wave is None:
+    is_pde = len(coordinates) == 2
+    jet_names = {dependent: (0, 0) if is_pde else (0,)}
+    if not is_pde:
         jet_names.update({f"{dependent}{i}": (i,) for i in range(1, MAX_ORDER + 1)})
     else:
         for a, b in product(range(MAX_ORDER + 1), repeat=2):
@@ -176,7 +177,7 @@ def parse_equation(
     )
     parameter_arithmetic = Arithmetic(symbols, {})
     assumed = tuple(parameter_arithmetic.assumption(text) for text in assumptions)
-    phase = coordinates[0]
+    phase = None if is_pde else coordinates[0]
     if wave is not None:
         k, _ = parameter_arithmetic.expression(_tree(wave[0]), radicals=True)
         omega, _ = parameter_arithmetic.expression(_tree(wave[1]), radicals=True)

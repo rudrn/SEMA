@@ -94,7 +94,7 @@ class SQLiteRepository:
                 )
             )
 
-    def claim(self, run_id: str) -> dict | None:
+    def claim(self, run_id: str, provenance: dict | None = None) -> dict | None:
         with self._write() as session:
             row = session.get(Run, run_id)
             if row is None or row.status != "pending":
@@ -108,6 +108,7 @@ class SQLiteRepository:
                 {
                     "status": "running",
                     "research_protocol_version": RESEARCH_PROTOCOL_VERSION,
+                    **({"source": provenance} if provenance else {}),
                 },
             )
             return run_document(row)

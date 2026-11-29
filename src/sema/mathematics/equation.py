@@ -21,8 +21,13 @@ class Equation:
     jets: dict[sp.Symbol, MultiIndex]
     parameters: dict[str, sp.Symbol]
     conditions: Conditions
-    phase: sp.Expr
+    phase: sp.Expr | None
     shift: sp.Symbol
+
+    def profile_phase(self) -> sp.Expr:
+        if self.phase is None:
+            raise UnsupportedMath("no profile reduction selected")
+        return self.phase
 
 
 def conditions_unique(*groups: Conditions) -> Conditions:

@@ -21,7 +21,7 @@ from sema.reporting.files import report_path
 from sema.storage.database import acquire_scheduler, open_database
 from sema.storage.repository import SQLiteRepository
 
-FISHER = Path("benchmarks/cases/fisher.json")
+FISHER = Path("tests/fixtures/fisher-fixed-phase.json")
 PAYLOAD = json.loads(FISHER.read_bytes())
 
 
@@ -126,13 +126,15 @@ def test_http_fisher_report_and_sse_replay(tmp_path, mode):
                 await client.get(url + "/report", params={"format": "json"})
             ).json()
             assert report["research"]["analysis"]["logistic_degrees"] == [2]
-            assert report["protocol"] == {"research": 3, "report": 5}
+            assert report["protocol"] == {"research": 5, "report": 7}
+            assert len(report["source"]["source_sha256"]) == 64
             assert [event["kind"] for event in report["events"][:3]] == [
                 "run_created",
                 "run_started",
                 "equation_analyzed",
             ]
-            assert report["events"][1]["payload"]["research_protocol_version"] == 3
+            assert report["events"][1]["payload"]["research_protocol_version"] == 5
+            assert report["events"][1]["payload"]["source"] == report["source"]
             assert report["events"][-1]["kind"] == "run_finished"
             markdown_report = (await client.get(url + "/report")).text
             section_order = [
@@ -146,8 +148,9 @@ def test_http_fisher_report_and_sse_replay(tmp_path, mode):
             ]
             locations = [markdown_report.index(section) for section in section_order]
             assert locations == sorted(locations)
-            assert "Report protocol version 5." in markdown_report
-            assert "Research protocol version 3." in markdown_report
+            assert "Report protocol version 7." in markdown_report
+            assert "Research protocol version 5." in markdown_report
+            assert report["source"]["source_sha256"] in markdown_report
             problem = markdown_report[locations[0] : locations[1]]
             assert "u_{xx}" in problem
             reduction = markdown_report[locations[1] : locations[2]]
@@ -170,18 +173,12 @@ def test_http_fisher_report_and_sse_replay(tmp_path, mode):
                 assert "Tool call `solve_with_ansatz`" in markdown_report
                 assert report["research"]["report_narrative"]["tokens"] == 320
                 assert report["research"]["usage"]["tokens"] == 320
+                for paragraph in report["research"]["report_narrative"][
+                    "sections"
+                ].values():
+                    assert paragraph not in markdown_report
                 assert (
-                    "> The wave phase reduces the PDE to a profile ODE."
-                    in markdown_report
-                )
-                assert "> The leading terms give pole order two." in markdown_report
-                assert (
-                    "> The logistic ansatz yields a polynomial coefficient system."
-                    in markdown_report
-                )
-                assert "> The original equation has zero residual" in answer
-                assert (
-                    "`fake-report-writer` wrote the explanatory paragraphs"
+                    "A separate draft commentary by `fake-report-writer`"
                     in markdown_report
                 )
             else:
@@ -209,6 +206,23 @@ def test_http_fisher_report_and_sse_replay(tmp_path, mode):
             assert invalid.status_code == 422
         path = report_path(settings.reports_dir, report)
         assert path.read_text(encoding="utf-8") == markdown_report
+        assert (
+            json.loads(path.with_suffix(".input.json").read_bytes()) == report["input"]
+        )
+        evidence = json.loads(path.with_suffix(".json").read_bytes())
+        assert evidence["source"] == report["source"]
+        assert evidence["research"]["solutions"] == solutions
+        assert "report_narrative" not in evidence["research"]
+        draft = path.with_suffix(".commentary.md")
+        if mode == "agent":
+            body = draft.read_text()
+            assert body.startswith("# Draft commentary")
+            for paragraph in report["research"]["report_narrative"][
+                "sections"
+            ].values():
+                assert paragraph in body
+        else:
+            assert not draft.exists()
         pdf_path = path.with_suffix(".pdf")
         assert pdf_path.read_bytes() == pdf.content
         path.write_text(markdown_report + "\nManual note.\n", encoding="utf-8")

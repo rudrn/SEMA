@@ -1,0 +1,15 @@
+{
+  "equation": {
+    "name": "quadratic-diffusion",
+    "kind": "pde",
+    "expression": "ut + uxx + sigma*uxxx + uxxxx + a*u*ux + 2*b*(ux**2 + u*uxx)",
+    "dependent": "u",
+    "independent": ["x", "t"],
+    "parameters": ["sigma", "a", "b", "omega"],
+    "solve_for": ["a", "omega"],
+    "traveling_wave": {"k": 1, "omega": "omega"}
+  },
+  "auxiliary_equations": ["riccati"],
+  "target_solution_types": ["nonconstant"],
+  "search_budget": {"max_degree": 2}
+}

@@ -81,7 +81,6 @@ def markdown(report: dict) -> str:
         coordinates=",".join(map(_symbol, equation["independent"])),
         assumptions=list(map(_code, equation["assumptions"])),
         code=_code,
-        plain_prose=_plain_prose,
         conditions=_conditions,
         symbol=_symbol,
         table_math=_table_math,
@@ -89,4 +88,13 @@ def markdown(report: dict) -> str:
         matching_powers=_matching_powers,
         grouped_failures=_grouped_failures,
         jet_latex=jet_latex,
+    )
+
+
+def commentary_markdown(report: dict) -> str | None:
+    narrative = report["research"].get("report_narrative", {})
+    if narrative.get("status") != "written":
+        return None
+    return templates.get_template("report/commentary.md.j2").render(
+        run_id=report["id"], narrative=narrative, code=_code, plain_prose=_plain_prose
     )

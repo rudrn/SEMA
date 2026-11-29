@@ -61,12 +61,21 @@ Condition for exact ansatz order ${{ result.leading_condition.latex }}$.
 Exact degree requires $a_{ {{- degree -}} }\ne 0$.
 
 {% endif %}
-{% if result.get('ansatz_derivatives') %}
+{% if result.get('ansatz_derivative_steps') or result.get('ansatz_derivatives') %}
 Apply the phase derivative repeatedly to $F$.
 
-{% for derivative in result.ansatz_derivatives %}
+{% for derivative in result.get('ansatz_derivative_steps', []) %}
+- $D^{ {{- derivative.order -}} }F = {{ derivative.value.latex }}$
+{% else %}
+{% for derivative in result.get('ansatz_derivatives', []) %}
 - $D^{ {{- loop.index -}} }F = {{ derivative.latex }}$
 {% endfor %}
+{% endfor %}
+
+{% endif %}
+{% set missing = result.get('ansatz_derivative_count', 0) - (result.get('ansatz_derivative_steps', []) | length) %}
+{% if missing > 0 %}
+The derivation used {{ missing }} further derivatives above the display limit.
 
 {% endif %}
 **Coefficient system.** Substitute into the ODE, reduce using the auxiliary relation, and set each coefficient in the resulting basis to zero.

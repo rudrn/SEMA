@@ -24,7 +24,7 @@ def reduce(equation: Equation) -> tuple[sp.Expr, tuple[sp.Symbol, ...]]:
     n = max((sum(index) for index in equation.jets.values()), default=0)
     jets = tuple(sp.Dummy(f"y{i}", real=True) for i in range(n + 1))
     scales = tuple(
-        equation.phase.diff(coordinate) for coordinate in equation.coordinates
+        equation.profile_phase().diff(coordinate) for coordinate in equation.coordinates
     )
     residual = equation.expression.xreplace(jet_substitutions(equation, jets, scales))
     bounded(residual)

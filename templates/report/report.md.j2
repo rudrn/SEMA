@@ -2,10 +2,10 @@
 {% set research = report.research %}
 {% set equation = report.input.equation %}
 {% set narrative = research.get('report_narrative', {}) %}
-{% set prose = narrative.get('sections', {}) %}
 {% set analysis = research.get('analysis', {}) %}
 {% set evidence = analysis.get('evidence', {}) %}
 {% set reduced = analysis.get('reduced_equation') %}
+{% set selected_wave = analysis.get('selected_wave', {}) %}
 {% set status = report.status %}
 {% set reason = report.get('reason') %}
 {% set profile_name = symbol(equation.dependent) ~ '\\left(' ~ coordinates ~ '\\right)' %}
@@ -26,10 +26,18 @@ The input assumptions are {{ assumptions | join(', ') }}.
 ## 2. Change of variables
 
 {% if not reduced %}
+{% if analysis.get('phase_origin') == 'unselected' %}
+The request left the profile phase unspecified. The run had no selected phase for a nonconstant ansatz. Constant candidates can be checked directly in the original PDE.
+{% else %}
 The run ended before the reduced equation was obtained.
+{% endif %}
 
 {% else %}
 {% if equation.kind == 'pde' %}
+{% if selected_wave %}
+The input left the phase unspecified. {% if selected_wave.origin == 'agent' %}The agent selected{% else %}The deterministic strategy selected{% endif %} an affine phase as a search hypothesis. Its coefficients are symbolic unknowns in the coefficient system.
+
+{% endif %}
 For a traveling-wave profile, assume that points with the same phase share the same value of ${{ symbol(equation.dependent) }}$.
 
 {% if evidence.get('generic_phase_latex') %}
@@ -38,7 +46,7 @@ $$\xi={{ evidence.generic_phase_latex }}, \qquad {{ profile_name }}=Y(\xi)$$
 Let $Y_j=d^jY/d\xi^j$, with $Y_0=Y$. Since the phase is linear, the chain rule gives one factor of the corresponding phase coefficient for each derivative with respect to an original coordinate.
 
 {% if evidence.get('reductions') %}
-| Original derivative | Chain rule with general phase coefficients | With the input coefficients |
+| Original derivative | Chain rule with general phase coefficients | With the {{ 'selected' if selected_wave else 'input' }} coefficients |
 | --- | --- | --- |
 {% for item in evidence.reductions %}
 | {{ table_math(item.jet) }} | {{ table_math(item.chain_rule) }} | {{ table_math(item.value) }} |
@@ -49,7 +57,7 @@ Substitute these derivatives into the original PDE to obtain the profile equatio
 
 $${{ evidence.generic_reduced_latex }} = 0$$
 
-| Phase coefficient | Value from the request | Role in the search |
+| Phase coefficient | {{ 'Symbol introduced by the reduction' if selected_wave else 'Value from the request' }} | Role in the search |
 | --- | --- | --- |
 {% for coefficient in evidence.phase_coefficients %}
 | {{ table_math(coefficient.name_latex) }} | {{ table_math(coefficient.value_latex) }} | {% if coefficient.solve_for %}Solve for {% for name in coefficient.solve_for %}{{ code(name) }}{{ ', ' if not loop.last }}{% endfor %} in the coefficient system{% else %}Fixed by the input{% endif %} |
@@ -72,7 +80,7 @@ Let $Y_j=d^jY/d\xi^j$, with $Y_0=Y$.
 
 {% endif %}
 {% endif %}
-Use the phase from the request in the symbolic analysis.
+Use the {{ 'selected symbolic phase' if selected_wave else 'phase from the request' }} in the symbolic analysis.
 
 $$\xi = {{ analysis.phase.latex }}, \qquad {{ profile_name }} = Y(\xi)$$
 
@@ -83,10 +91,6 @@ Write $\xi$ for the independent variable and $Y_j=d^jY/d\xi^j$ for the profile d
 
 $${{ evidence.get('reduced_latex') or reduced.latex }} = 0$$
 
-{% if prose.get('reduction') %}
-> {{ plain_prose(prose.reduction) }}
-
-{% endif %}
 {% if analysis.get('conditions') %}
 Conditions on the original parameters {{ conditions(analysis.conditions) }}.
 
@@ -94,10 +98,6 @@ Conditions on the original parameters {{ conditions(analysis.conditions) }}.
 {% endif %}
 ## 3. Dominant balance and ansatz degree
 
-{% if prose.get('balance') %}
-> {{ plain_prose(prose.balance) }}
-
-{% endif %}
 
 {% if not reduced %}
 The run produced no data for selecting a degree.
@@ -142,10 +142,23 @@ The admissible nonzero amplitude is $A={{ branch.amplitude.latex }}$.
 Conditions for this branch {{ conditions(branch.conditions) }}.
 
 {% endif %}
+{% if branch.get('status') == 'conditional' %}
+The compatibility of these conditions remains unresolved. This is a candidate balance.
+{% elif branch.get('witness') %}
+Example satisfying the balance conditions {{ conditions(branch.witness) }}.
+{% endif %}
 {% endfor %}
+{% if analysis.get('excluded_balances') %}
+**Excluded balance candidates**
+
+{% for branch in analysis.excluded_balances %}
+- $p={{ branch.pole_order.latex }}$. The conditions {{ conditions(branch.conditions) }} are incompatible with each other or with $A\ne0$ and $p>0$.
+{% endfor %}
+
+{% endif %}
 {% set orders = analysis.get('pole_orders', analysis.get('logistic_degrees', [])) %}
 {% if orders %}
-Positive integer pole orders {{ orders | join(', ') }} guide the choice of ansatz weight. The basis of each hypothesis determines which weights are available.
+The remaining positive integer candidates {{ orders | join(', ') }} guide the choice of ansatz weight. The basis of each hypothesis determines which weights are available.
 
 {% else %}
 The balance yielded no compatible positive integer pole order.
@@ -154,10 +167,6 @@ The balance yielded no compatible positive integer pole order.
 {% endif %}
 ## 4. Ansatz, coefficient system, and verification
 
-{% if prose.get('method') %}
-> {{ plain_prose(prose.method) }}
-
-{% endif %}
 
 {% if research.get('hypotheses') %}
 {% for hypothesis in research.hypotheses %}
@@ -184,10 +193,24 @@ Status **{{ statuses.get(status, status) }}**.
 {% if reason %}
 **Reason for stopping** {{ reasons.get(reason, code(reason)) }}.
 {% endif %}
+{% if report.get('source') %}
+{% set source = report.source %}
+Python {{ code(source.python) }}, SymPy {{ code(source.sympy) }}, SEMA {{ code(source.sema) }}.
+{% if source.git_commit %}
+Git commit {{ code(source.git_commit) }}{% if source.checkout_modified %} with local source changes{% endif %}.
+{% endif %}
+Source SHA-256 {{ code(source.source_sha256) }}.
+The paired input JSON records the normalized request. The evidence JSON records the effective limits and symbolic results.
+{% elif report.get('protocol') %}
+Source revision was unavailable in the recorded run.
+{% endif %}
+{% if report.get('protocol') and report.protocol.research and report.protocol.research < 4 %}
+This archival run predates compatibility screening for dominant balances. A fresh run applies the current screening.
+{% endif %}
 {% set usage = research.get('usage', {}) %}
 The run used {{ usage.get('tool_calls', 0) }} tool calls, {{ usage.get('agent_steps', 0) }} agent steps, and {{ usage.get('tokens', 0) }} tokens.
 {% if narrative.get('status') == 'written' %}
-{{ code(narrative.get('model') or 'the configured model') }} wrote the explanatory paragraphs and used {{ narrative.tokens }} of the reported tokens.
+A separate draft commentary by {{ code(narrative.get('model') or 'the configured model') }} used {{ narrative.tokens }} of the reported tokens.
 {% elif narrative %}
 Report commentary unavailable ({{ code(narrative.reason) }}).
 {% endif %}
@@ -203,10 +226,6 @@ These conclusions cover the verified particular solutions and the ansatz degrees
 
 ## 5. Verified particular solutions
 
-{% if prose.get('outcome') %}
-> {{ plain_prose(prose.outcome) }}
-
-{% endif %}
 
 {% for solution in solutions %}
 **{{ 'Nonconstant' if solution.type == 'nonconstant' else 'Constant' }} particular solution {{ loop.index }}.**

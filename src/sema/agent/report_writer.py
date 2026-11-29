@@ -65,7 +65,12 @@ def _evidence(tools: ToolExecutor, status: str, reason: str) -> dict:
         "kind": tools.equation["kind"],
         "equation": tools.equation["expression"],
         "phase": _preview(analysis.get("phase")),
-        "wave_input": tools.equation.get("traveling_wave"),
+        "wave_input": (
+            tools.request.equation.traveling_wave.model_dump(mode="json")
+            if tools.request.equation.traveling_wave
+            else None
+        ),
+        "wave_origin": analysis.get("phase_origin"),
         "wave_solve_for": sorted(
             {
                 name

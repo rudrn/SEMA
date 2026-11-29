@@ -1,0 +1,17 @@
+{
+  "equation": {
+    "name": "modified-kdv-burgers",
+    "kind": "pde",
+    "expression": "ut + u**2*ux + uxxx - mu*uxx",
+    "dependent": "u",
+    "independent": ["x", "t"],
+    "parameters": ["mu", "k", "omega"],
+    "assumptions": ["k > 0"],
+    "solve_for": ["mu", "omega"],
+    "traveling_wave": {"k": "k", "omega": "omega"}
+  },
+  "auxiliary_equations": ["jacobi"],
+  "auxiliary_parameters": {"jacobi": {"quartic": [0, 0, 1, 0, -1]}},
+  "target_solution_types": ["nonconstant"],
+  "search_budget": {"max_degree": 1}
+}

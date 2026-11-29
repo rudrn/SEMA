@@ -1,0 +1,15 @@
+{
+  "equation": {
+    "name": "cubic-reaction",
+    "kind": "pde",
+    "expression": "ut + u*ux + nu*u**2*ux + uxxx - mu*uxx - alpha*u - beta*u**2 - delta*u**3",
+    "dependent": "u",
+    "independent": ["x", "t"],
+    "parameters": ["nu", "mu", "alpha", "beta", "delta", "omega"],
+    "solve_for": ["nu", "mu", "alpha", "omega"],
+    "traveling_wave": {"k": 1, "omega": "omega"}
+  },
+  "auxiliary_equations": ["riccati"],
+  "target_solution_types": ["nonconstant"],
+  "search_budget": {"max_degree": 1}
+}

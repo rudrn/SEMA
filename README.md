@@ -20,24 +20,24 @@ SEMA автоматизирует поиск **частных точных ре�
 
 ```sh
 uv sync --locked
-uv run sema benchmarks/cases/fisher.json
+uv run sema benchmarks/fisher.json
 ```
 
-Первый запуск создаёт `.data/sema.db`. После завершения Markdown и PDF появляются в папке уравнения. У примера Фишера путь имеет вид `reports/fisher-kpp--<equation_hash>/fisher-kpp--<run_id>.md`. CLI печатает Markdown в терминал, включая UUID в разделе **Run details**. В стандартном примере Фишера выдаются два постоянных решения и непостоянная волна \(u=Q^2\) с нулевой невязкой исходного ПДУ.
+Первый запуск создаёт `.data/sema.db`. После завершения Markdown и PDF появляются в папке уравнения. У примера Фишера путь имеет вид `reports/fisher-kpp--<equation_hash>/fisher-kpp--<run_id>.md`. CLI печатает Markdown в терминал, включая UUID в разделе **Run details**. Входной пример Фишера задаёт только исходное ПДУ. Детерминированная стратегия выбирает аффинную фазу с символическими коэффициентами; в режиме `--mode agent` этот шаг выбирает модель. Оба коэффициента определяются из системы коэффициентов анзаца.
 
 ### Выбрать вывод CLI
 
 | Команда | Результат в терминале |
 | --- | --- |
-| `uv run sema benchmarks/cases/fisher.json` | Markdown |
-| `uv run sema benchmarks/cases/fisher.json --format json` | Структурированный JSON с математическими данными и событиями |
-| `uv run sema benchmarks/cases/fisher.json --format pdf` | Путь к сохранённому PDF |
-| `uv run python bin/run_agent.py benchmarks/cases/fisher.json` | Тот же запуск через скрипт |
+| `uv run sema benchmarks/fisher.json` | Markdown |
+| `uv run sema benchmarks/fisher.json --format json` | Структурированный JSON с математическими данными и событиями |
+| `uv run sema benchmarks/fisher.json --format pdf` | Путь к сохранённому PDF |
+| `uv run python bin/run_agent.py benchmarks/fisher.json` | Тот же запуск через скрипт |
 
 Обе версии отчёта на диске формируются независимо от выбранного формата вывода. JSON можно отдельно перенаправить в файл.
 
 ```sh
-uv run sema benchmarks/cases/fisher.json --format json > fisher-result.json
+uv run sema benchmarks/fisher.json --format json > fisher-result.json
 ```
 
 Код выхода `0` означает, что стратегия завершила поиск. Проверенный набор при этом может быть пуст. Код `1` соответствует сбою, исчерпанному бюджету или недоступному явно запрошенному PDF. Код `2` используется для ошибок ввода и конфигурации, `130` — при прерывании с клавиатуры.
@@ -88,7 +88,7 @@ uv run pytest
 }
 ```
 
-В этом запросе коэффициенты `k` и `omega` заданы числами. Чтобы определить их в ходе поиска, объявите `"parameters": ["k", "omega"]`, добавьте `"solve_for": ["k", "omega"]` и замените фазу на `"traveling_wave": {"k": "k", "omega": "omega"}`. Для ориентации `k > 0` задайте это условие в `assumptions`. Отчёт сначала показывает цепное правило и общее профильное ОДУ, затем указывает источник коэффициентов. Свободный сдвиг `z0` логистического профиля появляется при интегрировании вспомогательного уравнения.
+В этом примере запроса коэффициенты `k` и `omega` заданы числами. В `benchmarks/fisher.json` поле `traveling_wave` опущено; выбор редукции протоколируется как отдельная гипотеза. Чтобы определить их в ходе поиска, объявите `"parameters": ["k", "omega"]`, добавьте `"solve_for": ["k", "omega"]` и замените фазу на `"traveling_wave": {"k": "k", "omega": "omega"}`. Для ориентации `k > 0` задайте это условие в `assumptions`. Отчёт сначала показывает цепное правило и общее профильное ОДУ, затем указывает источник коэффициентов. Свободный сдвиг `z0` логистического профиля появляется при интегрировании вспомогательного уравнения.
 
 | Поле | Что оно определяет |
 | --- | --- |
@@ -101,7 +101,7 @@ uv run pytest
 | `equation.parameters` | Список объявленных вещественных параметров, по умолчанию пуст |
 | `equation.assumptions` | Сравнения параметров, например `["k > 0", "b != 0"]` |
 | `equation.solve_for` | Подмножество `parameters`, которое разрешено решать вместе с коэффициентами анзаца |
-| `equation.traveling_wave` | `k` и `omega` для ПДУ, каждая величина может быть точным числом или выражением из объявленных параметров |
+| `equation.traveling_wave` | Необязательная фаза для ПДУ. `k` и `omega` могут быть точными числами или выражениями из объявленных параметров. При отсутствии поля стратегия может выбрать символическую аффинную фазу |
 | `mode` | `deterministic` по умолчанию или `agent` |
 | `target_solution_types` | `nonconstant`, `constant` или оба значения. По умолчанию оба |
 | `auxiliary_equations` | Упорядоченный список из `logistic`, `riccati`, `jacobi`, `weierstrass`. По умолчанию `["logistic"]` |
@@ -151,12 +151,14 @@ uv run pytest
 Сначала символьное ядро рассчитывает доминирующий баланс. Затем режим обрабатывает постоянный анзац, если он запрошен, и совместимые положительные целые веса для каждой выбранной пары закона и анзаца. Если для пары нет подходящего веса из баланса, режим перебирает её допустимые веса до \(N_{\max}\). Формулы, система коэффициентов и доказательство вычисляются локально.
 
 ```sh
-uv run sema benchmarks/cases/nonlinear_transport.json --mode deterministic --format pdf
+uv run sema benchmarks/nonlinear_transport.json --mode deterministic --format pdf
 ```
 
 ### Агентский
 
-Модель выбирает, какие гипотезы проверить в пределах бюджета, и получает ответы инструментов. Символьный поиск и проверка выполняются теми же функциями, что и в детерминированном режиме. Запуск может завершиться после `finish_research`, после ответа модели без вызовов инструментов либо по одному из лимитов. В последнем случае уже проверенные кандидаты сохраняются. Затем отдельный вызов модели пишет английские пояснения к редукции, балансу, ходу решения и итогам по данным символьных инструментов. Формулы, ограничения, доказательства и полный список решений берутся из результатов проверки.
+Модель выбирает, какие гипотезы проверить в пределах бюджета, и получает ответы инструментов. Символьный поиск и проверка выполняются теми же функциями, что и в детерминированном режиме. Запуск может завершиться после `finish_research`, после ответа модели без вызовов инструментов либо по одному из лимитов. В последнем случае уже проверенные кандидаты сохраняются. Затем отдельный вызов модели формирует английский черновик пояснений по данным символьных инструментов. Он сохраняется в `.commentary.md`. Основной Markdown и PDF собираются из вычисленных данных, включая формулы, ограничения, доказательства и итоговый список.
+
+Каждый запуск CLI или запрос `POST /v1/runs` получает новый UUID и начинает исследование с исходного уравнения, выбранного каталога и пустого журнала гипотез. Это относится и к повторной отправке одинакового запроса. Запросы `GET` по UUID читают данные уже созданного запуска.
 
 1. Создайте локальный `.env` по `.env.example` и добавьте `DEEPSEEK_API_KEY`.
 2. Для прямого API используются `https://api.deepseek.com` и проектный идентификатор модели `deepseek-flash`. Для Polza укажите её ключ в той же переменной и задайте адрес и модель ниже.
@@ -169,7 +171,7 @@ DEEPSEEK_MODEL=deepseek/deepseek-v4.1-flash
 ```
 
 ```sh
-uv run sema benchmarks/cases/nonlinear_transport.json --mode agent --format json
+uv run sema benchmarks/nonlinear_transport.json --mode agent --format json
 ```
 
 Формат инструментария и настройка режима рассуждений зависят от провайдера. [DeepSeek Tool Calls](https://api-docs.deepseek.com/guides/tool_calls/) · [Polza Quickstart](https://polza.ai/docs/glavnoe/quickstart)
@@ -185,7 +187,7 @@ uv run sema benchmarks/cases/nonlinear_transport.json --mode agent --format json
 5. **Собрать коэффициентные уравнения.** Построить анзац и получить производные по определяющему закону. Свести подставленный остаток к коэффициентам независимых мономов.
 6. **Решить систему по ветвям.** Подобрать коэффициенты и только параметры из `solve_for`. При делении на потенциально нулевой ведущий коэффициент учесть нулевую и ненулевую ветви. Сохранить доступные шаги исключения, вырождения и несовместимые условия.
 7. **Проверить оригинал.** Восстановить явный или локальный неявный профиль в исходных координатах, подставить в исходное уравнение и символьно установить тождество. Зафиксировать результат по ветви. В набор доказанных решений допускаются статус `verified` и точная нулевая невязка.
-8. **Сохранить данные и собрать отчёт.** В агентском режиме сохранить пояснения модели вместе с данными расчёта. Записать терминальное событие в SQLite, сформировать Markdown и отрендерить PDF. JSON объединяет доказательства и полный журнал событий.
+8. **Сохранить данные и собрать отчёт.** В агентском режиме сохранить пояснения модели как отдельный черновик. Записать терминальное событие в SQLite, сформировать Markdown и отрендерить PDF. JSON объединяет доказательства и полный журнал событий.
 
 | Уровень | Как интерпретировать статус |
 | --- | --- |
@@ -208,7 +210,10 @@ uv run sema benchmarks/cases/nonlinear_transport.json --mode agent --format json
 
 ### JSON и воспроизводимость
 
-Используйте `research.analysis` для редукции и баланса, `research.hypotheses` для попыток, `research.solutions` для подтверждённых профилей и `events` для полного упорядоченного журнала. Поле `protocol` выделяет версию математического протокола и версию отчёта. Выражения имеют текстовую, LaTeX и структурированную формы, а условия и точная невязка хранятся рядом с кандидатом. В агентском режиме `research.report_narrative` содержит пояснения, модель, статус и токены отдельного вызова. `research.usage.tokens` включает и поиск, и написание отчёта.
+Рядом с PDF публикуются `.input.json` с нормализованным входом и `.json` со структурированным результатом и эффективными лимитами. В `source` записываются версии SEMA, Python и SymPy, базовый коммит Git, признак локальных изменений в файлах расчёта и SHA-256 этих файлов. Для повторения расчёта используйте зафиксированную версию кода и зависимости из `uv.lock`. При другом серверном бюджете перенесите `limits` из `.json` в `search_budget` входа и проверьте, что сервер допускает указанные значения.
+
+
+Используйте `research.analysis` для редукции и баланса, `research.hypotheses` для попыток, `research.solutions` для подтверждённых профилей и `events` для полного упорядоченного журнала. Поле `protocol` выделяет версию математического протокола и версию отчёта. Выражения имеют текстовую, LaTeX и структурированную формы, а условия и точная невязка хранятся рядом с кандидатом. API и CLI JSON для агентского режима могут содержать `research.report_narrative` с черновиком, моделью, статусом и токенами отдельного вызова. `research.usage.tokens` включает и поиск, и написание отчёта.
 
 Существующие Markdown и PDF сохраняются как опубликованные снимки. Файлы уже завершённых запусков после удаления при старте не восстанавливаются. HTTP Markdown рендерится из SQLite по текущему шаблону. Запрос HTTP PDF публикует недостающие файлы выбранного запуска и отдаёт PDF.
 
@@ -229,16 +234,26 @@ uv run sema benchmarks/cases/nonlinear_transport.json --mode agent --format json
 
 | Сценарий | Что проверяет |
 | --- | --- |
-| [fisher.json](benchmarks/cases/fisher.json) | Известная волна Фишера с заданными параметрами фазы |
-| [logistic.json](benchmarks/cases/logistic.json) | Автономное ОДУ с логистическим балансом |
-| [nonlinear_transport.json](benchmarks/cases/nonlinear_transport.json) | Синтетическое ПДУ с нелинейным переносом и определяемой фазой. Вход содержит постановку без ожидаемого профиля |
-| [riccati.json](benchmarks/cases/riccati.json) | \(y'=y^2+2y+3\), ветвь Риккати с отрицательным дискриминантом |
-| [jacobi.json](benchmarks/cases/jacobi.json) | \(y''=y^3-3y/2\), профиль \(\operatorname{sn}\) с \(m=1/2\) |
-| [jacobi_quartic.json](benchmarks/cases/jacobi_quartic.json) | \(y''=2y^3\), локальный профиль из \(Q'^2=1+Q^4\) |
-| [weierstrass.json](benchmarks/cases/weierstrass.json) | ПДУ Кортевега–де Фриза с заданной фазой, полюсная и ограниченная волны |
-| [log_derivative.json](benchmarks/cases/log_derivative.json) | \(y'=y^2\), анзац \(Q'/Q\) для вырожденного закона Вейерштрасса |
+| [fisher.json](benchmarks/fisher.json) | Уравнение Фишера без заданной фазы. Коэффициенты фазовой гипотезы определяются из расчёта |
+| [logistic.json](benchmarks/logistic.json) | Автономное ОДУ с логистическим балансом |
+| [nonlinear_transport.json](benchmarks/nonlinear_transport.json) | Синтетическое ПДУ с нелинейным переносом и определяемой фазой. Вход содержит постановку без ожидаемого профиля |
+| [riccati.json](benchmarks/riccati.json) | \(y'=y^2+2y+3\), ветвь Риккати с отрицательным дискриминантом |
+| [jacobi.json](benchmarks/jacobi.json) | \(y''=y^3-3y/2\), профиль \(\operatorname{sn}\) с \(m=1/2\) |
+| [jacobi_quartic.json](benchmarks/jacobi_quartic.json) | \(y''=2y^3\), локальный профиль из \(Q'^2=1+Q^4\) |
+| [weierstrass.json](benchmarks/weierstrass.json) | ПДУ Кортевега–де Фриза с заданной фазой, полюсная и ограниченная волны |
+| [log_derivative.json](benchmarks/log_derivative.json) | \(y'=y^2\), анзац \(Q'/Q\) для вырожденного закона Вейерштрасса |
 
-Команда `uv run sema benchmarks/cases/weierstrass.json --format pdf` публикует Markdown и PDF. Для другого примера укажите соответствующий JSON.
+Команда `uv run sema benchmarks/weierstrass.json --format pdf` публикует Markdown и PDF. Для другого примера укажите соответствующий JSON.
+
+Семь уравнений из `Intellect_261110.pdf` входят в [каталог бенчмарков](benchmarks/README.md) и проходят тот же интеграционный тест, что и остальные случаи каталога.
+
+Чтобы запустить семь новых исследований с DeepSeek, выполните команду в терминале из корня проекта.
+
+```zsh
+for f in benchmarks/{kdv_burgers,modified_kdv_burgers,quadratic_reaction,cubic_reaction,kuramoto_sivashinsky,quadratic_diffusion,cubic_diffusion}.json; do REPORTS_DIR=reports/benchmark-runs .venv/bin/python bin/run_agent.py "$f" --mode agent --format pdf; done
+```
+
+Для каждого уравнения начинается отдельный поиск. Отчёты Markdown и PDF сохраняются в `reports/benchmark-runs/`.
 
 ### Постановка нового опыта
 
@@ -251,7 +266,7 @@ u_t=u_{xx}+6u\,u_x+u(u-1)(3u+4).
 Численные коэффициенты исходного ПДУ фиксированы. Разрешено искать \(k>0\) и \(\omega\in\mathbb R\) для фазы \(z=kx+\omega t\). Запрошены только непостоянные решения. Это проверка способности SEMA найти точный профиль по постановке, сформированной до вычислений.
 
 ```sh
-uv run sema benchmarks/cases/nonlinear_transport.json --mode deterministic --format json \
+uv run sema benchmarks/nonlinear_transport.json --mode deterministic --format json \
   > nonlinear-transport-result.json
 ```
 
@@ -292,7 +307,7 @@ API предназначен для локальной работы с одни�
 curl -fsS http://127.0.0.1:8000/health
 curl -fsS -X POST http://127.0.0.1:8000/v1/runs \
   -H 'Content-Type: application/json' \
-  --data-binary @benchmarks/cases/nonlinear_transport.json
+  --data-binary @benchmarks/nonlinear_transport.json
 ```
 
 Сервер отвечает `202 Accepted` и возвращает `run_id` вместе с начальным состоянием `pending`. Подставьте этот UUID в `RUN_ID`.
@@ -352,7 +367,7 @@ curl -fsS -X POST "http://127.0.0.1:8000/v1/runs/$RUN_ID/cancel"
 Следующая команда сохраняет отчёты на диске, а состояние запуска держит в памяти.
 
 ```sh
-DATABASE_URL=sqlite:// uv run sema benchmarks/cases/nonlinear_transport.json --format pdf
+DATABASE_URL=sqlite:// uv run sema benchmarks/nonlinear_transport.json --format pdf
 ```
 
 Файловая SQLite сохраняет историю при перезапуске. Планировщик снова подбирает задания `pending`. Работы, остановленные аварией в `running`, переходят в `interrupted`. Остаток уже сохранённых данных остаётся доступен в отчёте.
@@ -377,7 +392,7 @@ docker run --rm -p 127.0.0.1:8000:8000 -v sema-data:/data \
 | `src/sema/agent/`, `src/sema/tools/` | Стратегии, инструменты, лимиты и журнал действий |
 | `src/sema/application/`, `src/sema/storage/` | Планировщик, дочерние процессы, SQLite и версии протоколов |
 | `src/sema/reporting/`, `templates/` | Подготовка данных и шаблоны Markdown и PDF |
-| `benchmarks/cases/` | Воспроизводимые постановки |
+| `benchmarks/` | Воспроизводимые постановки |
 | `tests/` | Символьные проверки, тесты агента и HTTP |
 
 [Протокол исследования и отчёта](docs/PROTOCOL.md) · [Архитектура](docs/ARCHITECTURE.md) · [Математическая спецификация](docs/MATHEMATICS.md) · [Дорожная карта](docs/ROADMAP.md)

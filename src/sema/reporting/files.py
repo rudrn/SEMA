@@ -9,7 +9,7 @@ from typing import Literal
 from uuid import UUID
 
 from .pdf import MAX_MARKDOWN_BYTES, render_pdf
-from .renderer import markdown
+from .renderer import commentary_markdown, markdown
 
 
 def report_path(
@@ -58,10 +58,26 @@ def _publish(target: Path, content: bytes) -> None:
         Path(temp.name).unlink(missing_ok=True)
 
 
+def _publish_json(target: Path, document: dict) -> None:
+    if not target.is_file():
+        content = json.dumps(document, indent=2, ensure_ascii=False, allow_nan=False)
+        _publish(target, (content + "\n").encode("utf-8"))
+
+
 def save_reports(directory: Path, report: dict) -> None:
     source = report_path(directory, report)
     if not source.is_file():
         _publish(source, markdown(report).encode("utf-8"))
+    _publish_json(source.with_suffix(".input.json"), report["input"])
+    research = {
+        key: value
+        for key, value in report["research"].items()
+        if key != "report_narrative"
+    }
+    _publish_json(source.with_suffix(".json"), {**report, "research": research})
+    draft = source.with_suffix(".commentary.md")
+    if not draft.is_file() and (commentary := commentary_markdown(report)):
+        _publish(draft, commentary.encode("utf-8"))
     target = source.with_suffix(".pdf")
     if not target.is_file():
         with source.open("rb") as stream:

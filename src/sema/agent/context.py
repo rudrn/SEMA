@@ -40,6 +40,7 @@ def context(tools: ToolExecutor, history: list[dict], system_prompt: str) -> lis
         ),
         "available_auxiliaries": tools.catalog(),
         "analysis_status": analysis["status"],
+        "phase_origin": analysis.get("phase_origin"),
         "hypotheses": [
             [
                 item["id"],

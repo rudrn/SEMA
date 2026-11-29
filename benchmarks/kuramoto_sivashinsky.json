@@ -1,0 +1,16 @@
+{
+  "equation": {
+    "name": "kuramoto-sivashinsky",
+    "kind": "pde",
+    "expression": "ut + uxx + sigma*uxxx + uxxxx + a*u*ux",
+    "dependent": "u",
+    "independent": ["x", "t"],
+    "parameters": ["sigma", "a", "k", "omega"],
+    "assumptions": ["k > 0"],
+    "solve_for": ["sigma", "omega"],
+    "traveling_wave": {"k": "k", "omega": "omega"}
+  },
+  "auxiliary_equations": ["riccati"],
+  "target_solution_types": ["nonconstant"],
+  "search_budget": {"max_degree": 3}
+}

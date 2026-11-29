@@ -1,9 +1,10 @@
 from dataclasses import dataclass
 from itertools import combinations
+from typing import Literal
 
 import sympy as sp
 
-from .conditions import contradicts, denominators
+from .conditions import contradicts, denominators, real_witness
 from .equation import Conditions, Equation, UnsupportedMath, conditions_unique
 from .reduction import reduce
 
@@ -20,6 +21,25 @@ class Balance:
     leading: sp.Expr
     conditions: Conditions
     leading_power: sp.Expr
+    status: Literal["compatible", "conditional", "excluded"]
+    witness: Conditions = ()
+
+
+def _classified_balance(
+    order: sp.Expr,
+    amplitude: sp.Expr | None,
+    leading: sp.Expr,
+    conditions: Conditions,
+    power: sp.Expr,
+) -> Balance:
+    if contradicts(conditions):
+        return Balance(order, amplitude, leading, conditions, power, "excluded")
+    point = real_witness(conditions)
+    status = "compatible" if point is not None else "conditional"
+    witness = tuple(
+        sp.Eq(key, value, evaluate=False) for key, value in (point or {}).items()
+    )
+    return Balance(order, amplitude, leading, conditions, power, status, witness)
 
 
 def _power(key: Group, order: sp.Expr) -> sp.Expr:
@@ -45,6 +65,13 @@ def _at_order(order: sp.Expr, groups: Terms, conditions: Conditions) -> list[Bal
         if len(terms) > 1:
             active = _two_nonzero(terms)
             if active is not sp.S.false:
+                active_branch = conditions_unique(earlier, (active,))
+                if contradicts(active_branch):
+                    results.append(
+                        Balance(order, None, leading, active_branch, power, "excluded")
+                    )
+                    earlier = conditions_unique(earlier, (sp.Eq(leading, 0),))
+                    continue
                 try:
                     roots = sp.solveset(leading, A, domain=sp.S.Reals - {0})
                 except (NotImplementedError, ValueError):
@@ -55,7 +82,7 @@ def _at_order(order: sp.Expr, groups: Terms, conditions: Conditions) -> list[Bal
                     else (() if roots == sp.S.EmptySet else (None,))
                 )
                 for root in amplitudes:
-                    branch = conditions_unique(earlier, (active,))
+                    branch = active_branch
                     if root is None:
                         branch = conditions_unique(branch, (sp.Eq(leading, 0),))
                     else:
@@ -64,18 +91,17 @@ def _at_order(order: sp.Expr, groups: Terms, conditions: Conditions) -> list[Bal
                             (sp.Ne(root, 0), sp.Eq(sp.im(root), 0)),
                             denominators(root),
                         )
-                    if not contradicts(branch):
-                        results.append(Balance(order, root, leading, branch, power))
+                    results.append(
+                        _classified_balance(order, root, leading, branch, power)
+                    )
         # A more singular group may disappear on a special parameter fiber.
         earlier = conditions_unique(earlier, (sp.Eq(leading, 0),))
-        if contradicts(earlier):
-            break
     return results
 
 
 def _symbolic_order(
     root: sp.Expr, key: Group, groups: Terms, conditions: Conditions
-) -> Balance | None:
+) -> Balance:
     terms = [value.subs(P, root) for value in groups[key]]
     leading = sp.factor(sum(terms))
     requirements = [
@@ -92,12 +118,12 @@ def _symbolic_order(
                 sp.Or(sp.Gt(_power(other, root), power), sp.Eq(coefficient, 0))
             )
     branch = conditions_unique(conditions, tuple(requirements), denominators(root))
-    if contradicts(branch):
-        return None
-    return Balance(root, None, leading * A ** key[0], branch, power)
+    return _classified_balance(root, None, leading * A ** key[0], branch, power)
 
 
-def dominant_balances(equation: Equation) -> list[Balance]:
+def dominant_balances(
+    equation: Equation, *, include_excluded: bool = False
+) -> list[Balance]:
     residual, jets = reduce(equation)
     monomials = sp.Poly(residual, *jets).terms()
     if len(monomials) > 64:
@@ -127,8 +153,7 @@ def dominant_balances(equation: Equation) -> list[Balance]:
             branch = _symbolic_order(
                 P, key, groups, conditions_unique(conditions, degeneracy)
             )
-            if branch is not None:
-                symbolic.append(branch)
+            symbolic.append(branch)
         if polynomial.degree() > 0:
             try:
                 roots = sp.solve(polynomial.as_expr(), P)
@@ -139,12 +164,16 @@ def dominant_balances(equation: Equation) -> list[Balance]:
                     orders.add(root)
                 elif not root.is_number:
                     branch = _symbolic_order(root, key, groups, conditions)
-                    if branch is not None:
-                        symbolic.append(branch)
-    return [
+                    symbolic.append(branch)
+    branches = [
         item
         for order in sorted(
             (value for value in orders if value.is_positive), key=sp.default_sort_key
         )
         for item in _at_order(order, groups, equation.conditions)
     ] + symbolic
+    return (
+        branches
+        if include_excluded
+        else [b for b in branches if b.status != "excluded"]
+    )

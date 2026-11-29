@@ -8,7 +8,7 @@ from .report_writer import reserved_tokens
 
 async def investigate(tools: ToolExecutor, provider: Provider) -> str:
     state, limits = tools.state, tools.limits
-    definitions = schemas()
+    definitions = schemas(include_wave_selection=tools.needs_reduction)
     system_prompt = prompt(tools)
     history = []
     search_token_limit = limits.tokens - reserved_tokens(limits)

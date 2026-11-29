@@ -15,11 +15,18 @@ The chain rule gives the candidate's derivatives in the original coordinates.
 {% endfor %}
 
 {% endif %}
+{% if proof.get('omitted_substitutions') %}
+The verification used {{ proof.omitted_substitutions }} additional derivative substitutions above the display limit.
+
+{% endif %}
 {% set residual = proof.get('substituted_residual') %}
 {% if residual and residual.text != proof.residual.text %}
 Substituting these expressions gives the residual
 
 $$\mathcal{R} = {{ residual.latex }}$$
+
+{% elif not residual and proof.get('omitted_substitutions') is not none %}
+The unreduced residual exceeds the display limit.
 
 {% endif %}
 {% if proof.get('coefficient_sums') %}
@@ -30,6 +37,19 @@ Expand the residual and collect its coefficients in the reduced basis.
 {% for item in proof.coefficient_sums %}
 | {{ table_math(item.monomial.latex if item.get('monomial') else 'Q^{' ~ item.power ~ '}') }} | {{ conditions(item.terms, table=true) }} | {{ table_math(item.sum.latex) }} |
 {% endfor %}
+
+{% endif %}
+{% set reduced = proof.get('reduced_residual') %}
+{% if reduced and reduced.text != proof.residual.text %}
+Reduction by the auxiliary law gives
+
+$$\mathcal{R}_{\mathrm{red}}={{ reduced.latex }}.$$
+
+The equalities of this branch then reduce this expression to zero.
+
+{% endif %}
+{% if proof.get('witness') %}
+Example satisfying the parameter conditions {{ conditions(proof.witness) }}. The identity applies throughout the stated domain of the branch.
 
 {% endif %}
 The original equation holds identically under the stated conditions.

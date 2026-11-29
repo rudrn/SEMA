@@ -129,6 +129,8 @@ def _candidate(
             "residual": verification.residual,
             "substituted_residual": verification.substituted_residual,
             "reduced_residual": verification.reduced_residual,
+            "witness": verification.witness,
+            "omitted_substitutions": verification.omitted_substitutions,
             "substitutions": [
                 {"orders": orders, "value": value}
                 for orders, value in verification.substitutions
@@ -203,7 +205,8 @@ def solve_ansatz(
     )
     if leading_condition is not None:
         scales = [
-            equation.phase.diff(coordinate) for coordinate in equation.coordinates
+            equation.profile_phase().diff(coordinate)
+            for coordinate in equation.coordinates
         ]
         conditions = conditions_unique(
             conditions,
@@ -230,7 +233,7 @@ def solve_ansatz(
         )
         # Build realizations before phase restoration, so Q' is always a phase derivative.
         phase_probe = sp.Dummy("phase", real=True)
-        phase = equation.phase.subs(values, simultaneous=True)
+        phase = equation.profile_phase().subs(values, simultaneous=True)
         realizations = (
             auxiliary.realizations(
                 phase_probe, equation.shift, values, occupied_names=occupied_names
@@ -320,7 +323,12 @@ def solve_ansatz(
         "ansatz": ansatz,
         "leading_condition": leading_condition,
         "leading_contradiction": leading_contradiction,
-        "ansatz_derivatives": derivatives[1:3],
+        "ansatz_derivative_steps": [
+            {"order": order, "value": value}
+            for order, value in enumerate(derivatives[1:], 1)
+            if sp.count_ops(value) <= MAX_REPORTED_STEP_OPERATIONS
+        ],
+        "ansatz_derivative_count": len(derivatives) - 1,
         "coefficient_system": tuple(value for _, value in terms),
         "coefficient_terms": [
             {"monomial": monomial, "value": value} for monomial, value in terms

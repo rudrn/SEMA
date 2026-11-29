@@ -1,7 +1,7 @@
 """Versions of the contracts documented in docs/PROTOCOL.md."""
 
-RESEARCH_PROTOCOL_VERSION = 3
-REPORT_PROTOCOL_VERSION = 5
+RESEARCH_PROTOCOL_VERSION = 5
+REPORT_PROTOCOL_VERSION = 7
 
 
 def report_protocol(events: list[dict]) -> dict[str, int | None]:

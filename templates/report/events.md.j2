@@ -2,6 +2,8 @@
 {% set payload = event.payload %}
 {% if event.kind == 'run_started' %}
 The run started.
+{% elif event.kind == 'wave_reduction_selected' %}
+Selected a symbolic affine phase with unknowns {{ payload.unknowns | join(', ') }} ({{ payload.origin }} mode).
 {% elif event.kind == 'equation_analyzed' %}
 Equation analysis **{{ statuses.get(payload.status, payload.status) }}**.{% if payload.degrees %} Candidate degrees from the dominant balance were {{ payload.degrees | join(', ') }}.{% endif %}
 {% elif event.kind == 'bounded_degree_search' %}
@@ -10,7 +12,7 @@ The search began testing admissible weights up to {{ payload.max_degree }} for {
 The model requested {{ payload.tool_count }} tool calls and used {{ payload.tokens }} tokens in this turn.
 {% elif event.kind == 'report_narrative' %}
 {% if payload.status == 'written' %}
-The model wrote the report commentary using {{ payload.tokens }} tokens.
+The model wrote the separate draft commentary using {{ payload.tokens }} tokens.
 {% else %}
 Report commentary was {{ payload.status }} ({{ code(payload.reason) }}).
 {% endif %}

@@ -9,6 +9,7 @@ from sema.llm.base import Provider
 from sema.llm.deepseek import DeepSeek
 from sema.reporting.files import report_path, save_reports
 from sema.reporting.pdf import PDFExportError
+from sema.reporting.provenance import source_provenance
 
 from .contracts import ResearchRequest
 from .ports import RunRepository
@@ -48,6 +49,7 @@ class RunManager:
         self._active: dict[str, asyncio.Task] = {}
         self._scheduler: asyncio.Task | None = None
         self._closing = False
+        self._source: dict | None = None
 
     async def db[T](self, operation: Callable[..., T], *args: object) -> T:
         async with self._database:
@@ -62,6 +64,7 @@ class RunManager:
     async def start(self) -> None:
         if self._scheduler is not None:
             raise RuntimeError("run manager already started")
+        self._source = await asyncio.to_thread(source_provenance)
         for row in await self.db(self.repository.recover):
             await self._save_report(row)
         self._closing = False
@@ -91,10 +94,13 @@ class RunManager:
 
     async def submit(self, request: ResearchRequest) -> dict:
         limits = self.settings.limits(request.search_budget)
+        payload = request.model_dump(mode="json")
+        if request.equation.kind == "pde" and request.equation.traveling_wave is None:
+            payload["equation"].pop("traveling_wave", None)
         try:
             return await self.db(
                 self.repository.create,
-                request.model_dump(mode="json"),
+                payload,
                 asdict(limits),
                 self.settings.max_pending_runs,
             )
@@ -163,7 +169,9 @@ class RunManager:
             if available > 0:
                 for identity in await self.db(self.repository.pending, available):
                     async with self._lifecycle:
-                        row = await self.db(self.repository.claim, identity)
+                        row = await self.db(
+                            self.repository.claim, identity, self._source
+                        )
                         if row is not None:
                             task = asyncio.create_task(self._run(row))
                             self._active[identity] = task
@@ -195,7 +203,20 @@ class RunManager:
 
     async def report_document(self, row: dict) -> dict:
         events = await self.db(self.repository.events, row["id"], 0, None)
-        return {**row, "events": events, "protocol": report_protocol(events)}
+        source = next(
+            (
+                event["payload"].get("source")
+                for event in events
+                if event["kind"] == "run_started"
+            ),
+            None,
+        )
+        return {
+            **row,
+            "events": events,
+            "protocol": report_protocol(events),
+            "source": source,
+        }
 
     async def pdf_report(self, row: dict) -> Path | None:
         await self._save_report(row)

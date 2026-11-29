@@ -20,6 +20,20 @@ def jet_latex(dependent: str, coordinates: list[str], orders: MultiIndex) -> str
     return rf"{name}_{{{''.join(indices)}}}"
 
 
+def _source_names(equation: Equation, dependent: str) -> dict[sp.Symbol, str]:
+    coordinates = [item.name for item in equation.coordinates]
+    return {
+        jet: jet_latex(dependent, coordinates, orders)
+        for jet, orders in equation.jets.items()
+    }
+
+
+def original_latex(equation: Equation, dependent: str) -> str:
+    return sp.latex(
+        equation.expression, symbol_names=_source_names(equation, dependent)
+    )
+
+
 def equation_evidence(
     equation: Equation,
     dependent: str,
@@ -28,13 +42,10 @@ def equation_evidence(
     solve_for: list[str],
 ) -> dict:
     coordinates = [item.name for item in equation.coordinates]
-    source_names = {
-        jet: jet_latex(dependent, coordinates, orders)
-        for jet, orders in equation.jets.items()
-    }
+    source_names = _source_names(equation, dependent)
     reduced_names = {jet: rf"Y_{{{index}}}" for index, jet in enumerate(jets)}
     scales = tuple(
-        equation.phase.diff(coordinate) for coordinate in equation.coordinates
+        equation.profile_phase().diff(coordinate) for coordinate in equation.coordinates
     )
     actual = jet_substitutions(equation, jets, scales)
     wave = {}

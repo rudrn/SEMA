@@ -4,9 +4,11 @@ from sema.tools.executor import ToolExecutor
 
 
 async def deterministic(tools: ToolExecutor) -> str:
+    targets = tools.request.target_solution_types
+    if "nonconstant" in targets and tools.needs_reduction:
+        await tools.dispatch("select_traveling_wave", "{}")
     data = tools.state.analysis
     orders = set(data.get("pole_orders", data.get("logistic_degrees", [])))
-    targets = tools.request.target_solution_types
     catalog = tools.catalog()
     if "constant" in targets:
         await tools.dispatch(
@@ -20,6 +22,8 @@ async def deterministic(tools: ToolExecutor) -> str:
             ),
         )
     if "nonconstant" in targets:
+        if tools.needs_reduction:
+            return "no_profile_reduction_selected"
         for entry in catalog:
             for family, admissible in entry["weights"].items():
                 degrees = [degree for degree in admissible if degree in orders]

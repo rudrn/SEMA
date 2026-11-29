@@ -15,31 +15,62 @@ def denominators(expression: sp.Expr) -> Conditions:
     )
 
 
+def _numerator_factors(expression: sp.Expr) -> set[sp.Expr]:
+    numerator = sp.factor(sp.together(expression).as_numer_denom()[0])
+    bases = {
+        factor.base
+        if isinstance(factor, sp.Pow)
+        and factor.exp.is_Integer
+        and factor.exp.is_positive
+        else factor
+        for factor in sp.Mul.make_args(numerator)
+    }
+    return {
+        -base if base.could_extract_minus_sign() else base
+        for base in bases
+        if base.is_zero is not False
+    }
+
+
 def contradicts(conditions: Conditions) -> bool:
     if sp.S.false in conditions or any(
         sp.Not(item) in conditions for item in conditions
     ):
         return True
-    for equality in (item for item in conditions if isinstance(item, sp.Equality)):
-        difference = equality.lhs - equality.rhs
-        for other in conditions:
-            if isinstance(other, sp.Unequality):
-                quotient = sp.cancel((other.lhs - other.rhs) / difference)
-                if (
-                    not quotient.free_symbols
-                    and quotient.is_finite
-                    and quotient.is_zero is False
-                ):
-                    return True
-    return False
+    equalities = [item for item in conditions if isinstance(item, sp.Equality)]
+    if not equalities:
+        return False
+    required_nonzero = set().union(
+        *(
+            _numerator_factors(item.lhs - item.rhs)
+            for item in conditions
+            if isinstance(
+                item, (sp.Unequality, sp.StrictGreaterThan, sp.StrictLessThan)
+            )
+        )
+    )
+    return any(
+        _numerator_factors(item.lhs - item.rhs) <= required_nonzero
+        for item in equalities
+    )
 
 
-def has_witness(conditions: Conditions) -> bool:
+def _is_witness_value(symbol: sp.Symbol, value: sp.Expr) -> bool:
+    if value.is_real is not True or value.is_finite is not True:
+        return False
+    return all(
+        getattr(value, property_name) is expected
+        for property_name in ("is_positive", "is_negative", "is_zero")
+        if (expected := getattr(symbol, property_name)) is not None
+    )
+
+
+def real_witness(conditions: Conditions) -> dict[sp.Symbol, sp.Expr] | None:
     """Prove consistency by a concrete exact real specialization."""
     if not conditions:
-        return True
+        return {}
     if contradicts(conditions):
-        return False
+        return None
     # Factor out independent conditions so a fixed coordinate cannot starve other searches.
     condition = conditions[0]
     related = [condition]
@@ -53,7 +84,8 @@ def has_witness(conditions: Conditions) -> bool:
         remaining = [item for item in remaining if item not in connected]
         names.update(*(item.free_symbols for item in connected))
     if remaining:
-        return has_witness(tuple(related)) and has_witness(tuple(remaining))
+        left, right = real_witness(tuple(related)), real_witness(tuple(remaining))
+        return left | right if left is not None and right is not None else None
     symbols = sorted(names, key=sp.default_sort_key)
     equalities = [
         item.lhs - item.rhs for item in conditions if isinstance(item, sp.Equality)
@@ -96,12 +128,11 @@ def has_witness(conditions: Conditions) -> bool:
                 }
             )
             if all(
-                value.is_real is True and value.is_finite is True
-                for value in values.values()
+                _is_witness_value(symbol, value) for symbol, value in values.items()
             ):
                 if not specialize(conditions, values):
-                    return True
-    return False
+                    return values
+    return None
 
 
 def zero_under(expression: sp.Expr, conditions: Conditions) -> bool:

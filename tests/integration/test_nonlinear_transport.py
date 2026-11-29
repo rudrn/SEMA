@@ -11,7 +11,7 @@ from sema.utils.serialization import decode
 
 
 def test_nonlinear_transport_profiles_satisfy_the_original_pde():
-    case = Path("benchmarks/cases/nonlinear_transport.json")
+    case = Path("benchmarks/nonlinear_transport.json")
     request = ResearchRequest.model_validate_json(case.read_bytes())
     snapshot = {}
 

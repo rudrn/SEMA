@@ -1,0 +1,15 @@
+{
+  "equation": {
+    "name": "cubic-diffusion",
+    "kind": "pde",
+    "expression": "ut + uxx + sigma*uxxx + uxxxx + a*u**2*ux + mu*u*ux + alpha*u + delta*(6*u*ux**2 + 3*u**2*uxx)",
+    "dependent": "u",
+    "independent": ["x", "t"],
+    "parameters": ["sigma", "a", "mu", "alpha", "delta", "omega"],
+    "solve_for": ["delta", "a", "mu", "omega"],
+    "traveling_wave": {"k": 1, "omega": "omega"}
+  },
+  "auxiliary_equations": ["riccati"],
+  "target_solution_types": ["nonconstant"],
+  "search_budget": {"max_degree": 1}
+}

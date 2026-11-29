@@ -3,7 +3,7 @@ import json
 from pydantic import ValidationError
 
 from sema.agent.state import ResearchState, fingerprint
-from sema.application.contracts import ResearchRequest
+from sema.application.contracts import EquationSpec, ResearchRequest
 from sema.application.process import MathExecutor
 from sema.config import Limits
 from sema.mathematics.simplest_equations import REGISTRY
@@ -29,6 +29,13 @@ class ToolExecutor:
         self.math = math
         self.equation = request.equation.model_dump(mode="json", exclude={"name"})
         self.auxiliary_parameters = request.auxiliary_parameters.scalars()
+        self.selected_wave: dict | None = None
+
+    @property
+    def needs_reduction(self) -> bool:
+        return (
+            self.equation["kind"] == "pde" and self.equation["traveling_wave"] is None
+        )
 
     def catalog(self) -> list[dict]:
         return [
@@ -57,9 +64,15 @@ class ToolExecutor:
         ]
 
     async def analyze(self) -> None:
-        self.state.analysis = await self.math(
-            {"action": "analyze", "equation": self.equation}, self.limits.tool_seconds
-        )
+        payload = {"action": "analyze", "equation": self.equation}
+        if self.selected_wave:
+            payload["phase_origin"] = self.selected_wave["origin"]
+        self.state.analysis = await self.math(payload, self.limits.tool_seconds)
+        if self.selected_wave:
+            self.state.analysis.update(
+                phase_origin=self.selected_wave["origin"],
+                selected_wave=self.selected_wave,
+            )
         data = self.state.analysis
         await self.state.event(
             "equation_analyzed",
@@ -86,9 +99,12 @@ class ToolExecutor:
         await self.state.event("tool_called", name=name, arguments=args.model_dump())
         data = self.state.analysis
         match name, args:
+            case "select_traveling_wave", _:
+                return await self._select_wave()
             case "analyze_equation", _:
                 return {
                     "status": data["status"],
+                    "phase_origin": data.get("phase_origin"),
                     "order": data.get("order"),
                     "reduced_equation": data.get("reduced_equation", {}).get(
                         "text", ""
@@ -104,6 +120,7 @@ class ToolExecutor:
                     ),
                     "balances": [
                         {
+                            "status": balance.get("status"),
                             "pole_order": balance["pole_order"]["text"],
                             "amplitude": (balance["amplitude"] or {}).get("text"),
                             "conditions": [
@@ -113,6 +130,7 @@ class ToolExecutor:
                         }
                         for balance in data.get("balances", [])[:6]
                     ],
+                    "excluded_count": len(data.get("excluded_balances", [])),
                 }
             case "list_simplest_equations", _:
                 return {
@@ -148,6 +166,8 @@ class ToolExecutor:
             case "solve_with_ansatz", SolveArgs(
                 auxiliary=auxiliary, degree=degree, family=family
             ):
+                if degree and self.needs_reduction:
+                    return await self._error(name, "profile_reduction_required")
                 if degree > self.limits.max_degree:
                     return await self._error(name, "degree_exceeds_budget")
                 target = "nonconstant" if degree else "constant"
@@ -166,12 +186,57 @@ class ToolExecutor:
                 return await self._solve(auxiliary, degree, family)
         raise RuntimeError("tool registry and dispatcher disagree")
 
+    async def _select_wave(self) -> dict:
+        name = "select_traveling_wave"
+        if not self.needs_reduction:
+            return await self._error(
+                name, "profile_reduction_already_set_or_not_applicable"
+            )
+        occupied = {
+            self.equation["dependent"],
+            *self.equation["independent"],
+            *self.equation["parameters"],
+        }
+        unknowns = []
+        for symbol in ("k", "omega"):
+            while symbol in occupied:
+                symbol += "_"
+            unknowns.append(symbol)
+        wave = dict(zip(("k", "omega"), unknowns, strict=True))
+        try:
+            effective = EquationSpec.model_validate(
+                {
+                    **self.equation,
+                    "traveling_wave": wave,
+                    "parameters": [*self.equation["parameters"], *unknowns],
+                    "solve_for": [*self.equation["solve_for"], *unknowns],
+                }
+            )
+        except ValidationError:
+            return await self._error(name, "unsupported_symbolic_phase_parameters")
+        self.equation = effective.model_dump(mode="json", exclude={"name"})
+        self.selected_wave = {
+            "origin": self.request.mode,
+            "coefficients": wave,
+            "unknowns": unknowns,
+        }
+        await self.state.event("wave_reduction_selected", **self.selected_wave)
+        await self.analyze()
+        return {
+            "status": self.state.analysis["status"],
+            "phase": self.state.analysis.get("phase", {}).get("text"),
+            "pole_orders": self.state.analysis.get("pole_orders", []),
+            "unknowns": unknowns,
+        }
+
     async def _solve(self, auxiliary: str, degree: int, family: str) -> dict:
         hypothesis = {
             "auxiliary": auxiliary,
             "degree": degree,
             "parent_id": None,
-            "transformations": [],
+            "transformations": [self.selected_wave]
+            if degree and self.selected_wave
+            else [],
         }
         if degree == 0:
             # A scalar constant has no auxiliary phase or domain.

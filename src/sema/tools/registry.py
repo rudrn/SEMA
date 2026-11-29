@@ -20,6 +20,11 @@ class VerifyArgs(DTO):
 
 
 TOOLS = {
+    "select_traveling_wave": (
+        Empty,
+        "Choose an affine traveling-wave reduction for a PDE with unspecified phase. "
+        "The two phase coefficients become symbolic unknowns solved together with the ansatz.",
+    ),
     "analyze_equation": (
         Empty,
         "Inspect the original equation, phase and reduced ODE.",
@@ -50,7 +55,7 @@ TOOLS = {
 }
 
 
-def schemas() -> list[dict]:
+def schemas(*, include_wave_selection: bool = True) -> list[dict]:
     return [
         {
             "type": "function",
@@ -61,4 +66,5 @@ def schemas() -> list[dict]:
             },
         }
         for name, (args, description) in TOOLS.items()
+        if name != "select_traveling_wave" or include_wave_selection
     ]

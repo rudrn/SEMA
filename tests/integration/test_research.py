@@ -16,7 +16,7 @@ from sema.llm.deepseek import DeepSeek
 from sema.llm.fake import FakeProvider
 from sema.reporting.renderer import markdown
 
-FISHER = Path("benchmarks/cases/fisher.json")
+FISHER = Path("tests/fixtures/fisher-fixed-phase.json")
 
 
 def capture(events):
@@ -296,3 +296,61 @@ def test_deepseek_openai_tool_call_wire_format(base_url, model, reasoning_option
     assert result.tool_calls == (ToolCall("call1", "finish_research", "{}"),)
     assert result.tokens == 57
     assert result.model == "provider-model"
+
+
+def test_agent_can_select_a_symbolic_reduction_for_a_pde_without_input_phase():
+    request = ResearchRequest.model_validate(
+        {
+            **json.loads(Path("benchmarks/fisher.json").read_bytes()),
+            "mode": "agent",
+        }
+    )
+    assert request.equation.traveling_wave is None
+    provider = FakeProvider(
+        [
+            StructuredResponse(
+                tool_calls=(ToolCall("phase", "select_traveling_wave", "{}"),),
+                tokens=30,
+            ),
+            StructuredResponse(
+                tool_calls=(
+                    ToolCall("first", "solve_with_ansatz", '{"degree":1}'),
+                    ToolCall("second", "solve_with_ansatz", '{"degree":2}'),
+                ),
+                tokens=45,
+            ),
+            StructuredResponse(
+                tool_calls=(ToolCall("finish", "finish_research", "{}"),),
+                tokens=15,
+            ),
+        ]
+    )
+    events = []
+    status, reason = asyncio.run(
+        conduct(
+            request,
+            Settings().limits(request.search_budget),
+            capture(events),
+            MathProcess(),
+            provider,
+        )
+    )
+    assert (status, reason) == ("completed", "finish_research")
+    first_messages, first_tools, _ = provider.requests[0]
+    assert "select_traveling_wave" in [item["function"]["name"] for item in first_tools]
+    assert (
+        json.loads(first_messages[1]["content"])["analysis_status"]
+        == "reduction_required"
+    )
+    research = events[-1][2]
+    assert research["analysis"]["selected_wave"] == {
+        "origin": "agent",
+        "coefficients": {"k": "k", "omega": "omega"},
+        "unknowns": ["k", "omega"],
+    }
+    assert research["analysis"]["pole_orders"] == [1, 2]
+    assert len(research["solutions"]) == 8
+    assert all(
+        solution["verification"]["residual"]["text"] == "0"
+        for solution in research["solutions"]
+    )

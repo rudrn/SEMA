@@ -52,6 +52,29 @@ def test_fisher_exact_identity_for_original_pde():
     assert verify(equation, 2 * Q**2, LOGISTIC, {}).status == "rejected"
 
 
+@pytest.mark.parametrize(
+    ("assumptions", "eligible", "excluded"),
+    [(["k>0"], 2, 1), (["k==0", "omega!=0"], 1, 2)],
+)
+def test_fisher_dominant_balances_respect_phase_assumptions(
+    assumptions, eligible, excluded
+):
+    equation = parse_equation(
+        "uxx+u*(1-u)-ut", "u", ["x", "t"], ["k", "omega"], assumptions, ("k", "omega")
+    )
+    balances = dominant_balances(equation, include_excluded=True)
+    assert [
+        (branch.pole_order, branch.status)
+        for branch in balances
+        if branch.status != "excluded"
+    ] == [(eligible, "compatible")]
+    assert any(
+        branch.pole_order == excluded and branch.status == "excluded"
+        for branch in balances
+    )
+    assert {branch.pole_order for branch in dominant_balances(equation)} == {eligible}
+
+
 def test_logistic_ode_and_constant_only_search():
     equation = parse_equation("y2 + y1 - 2*y**2*(y-1)", "y", ["z"], [], [], None)
     assert any(balance.pole_order == 1 for balance in dominant_balances(equation))

@@ -3,7 +3,7 @@ from typing import Literal
 
 import sympy as sp
 
-from .conditions import contradicts, denominators, has_witness, zero_under
+from .conditions import contradicts, denominators, real_witness, zero_under
 from .equation import Conditions, Equation, MultiIndex, conditions_unique, specialize
 from .reduction import bounded
 from .simplest_equations import AuxiliaryEquation, Q
@@ -19,6 +19,8 @@ class Verification:
     substitutions: tuple[tuple[MultiIndex, sp.Expr], ...] = ()
     coefficient_sums: tuple[tuple[sp.Expr, tuple[sp.Expr, ...], sp.Expr], ...] = ()
     reduced_residual: sp.Expr | None = None
+    witness: Conditions = ()
+    omitted_substitutions: int = 0
 
 
 def _coefficient_sums(
@@ -54,7 +56,7 @@ def verify(
     *,
     nonconstant: bool = False,
 ) -> Verification:
-    phase = equation.phase.subs(values, simultaneous=True)
+    phase = equation.profile_phase().subs(values, simultaneous=True)
     profile = polynomial.subs(values, simultaneous=True)
     # The only coordinate-dependent denominator permitted in the ansatz is Q.
     # Its exclusion is recorded on the realized profile, outside parameter conditions.
@@ -111,13 +113,21 @@ def verify(
         return Verification(
             "inconclusive", residual, conditions, "original residual not proved zero"
         )
-    if not has_witness(conditions):
+    point = real_witness(conditions)
+    if point is None:
         return Verification(
             "inconclusive",
             residual,
             conditions,
             "branch conditions lack a real witness",
         )
+    substitutions = tuple(
+        (index, sp.expand(replacements[jet]))
+        for jet, index in sorted(
+            equation.jets.items(), key=lambda item: (sum(item[1]), item[1])
+        )
+        if any(index) and sp.count_ops(replacements[jet]) <= 60
+    )[:12]
     return Verification(
         "verified",
         sp.S.Zero,
@@ -126,13 +136,9 @@ def verify(
         if auxiliary.id == "logistic"
         else "original residual vanishes under the auxiliary relation",
         substituted_residual,
-        tuple(
-            (index, sp.expand(replacements[jet]))
-            for jet, index in sorted(
-                equation.jets.items(), key=lambda item: (sum(item[1]), item[1])
-            )
-            if any(index) and sp.count_ops(replacements[jet]) <= 60
-        )[:12],
+        substitutions,
         _coefficient_sums(substituted_residual, auxiliary),
         residual if sp.count_ops(residual) <= 100 else None,
+        tuple(sp.Eq(symbol, value, evaluate=False) for symbol, value in point.items()),
+        sum(bool(any(index)) for index in equation.jets.values()) - len(substitutions),
     )

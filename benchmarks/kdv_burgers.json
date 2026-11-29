@@ -1,0 +1,16 @@
+{
+  "equation": {
+    "name": "kdv-burgers",
+    "kind": "pde",
+    "expression": "ut + u*ux + uxxx - mu*uxx",
+    "dependent": "u",
+    "independent": ["x", "t"],
+    "parameters": ["mu", "k", "omega"],
+    "assumptions": ["k > 0"],
+    "solve_for": ["mu", "omega"],
+    "traveling_wave": {"k": "k", "omega": "omega"}
+  },
+  "auxiliary_equations": ["riccati"],
+  "target_solution_types": ["nonconstant"],
+  "search_budget": {"max_degree": 2}
+}

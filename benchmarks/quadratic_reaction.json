@@ -1,0 +1,16 @@
+{
+  "equation": {
+    "name": "quadratic-reaction",
+    "kind": "pde",
+    "expression": "ut + u*ux + uxxx - mu*uxx - alpha*u - beta*u**2",
+    "dependent": "u",
+    "independent": ["x", "t"],
+    "parameters": ["mu", "alpha", "beta", "k", "omega"],
+    "assumptions": ["k > 0"],
+    "solve_for": ["mu", "alpha", "omega"],
+    "traveling_wave": {"k": "k", "omega": "omega"}
+  },
+  "auxiliary_equations": ["riccati"],
+  "target_solution_types": ["nonconstant"],
+  "search_budget": {"max_degree": 2}
+}

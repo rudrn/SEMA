@@ -1,0 +1,10 @@
+{
+  "equation": {
+    "name": "fisher-kpp",
+    "kind": "pde",
+    "expression": "uxx + u*(1-u) - ut",
+    "dependent": "u",
+    "independent": ["x", "t"]
+  },
+  "mode": "deterministic"
+}

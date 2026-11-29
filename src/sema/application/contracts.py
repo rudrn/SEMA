@@ -59,12 +59,8 @@ class EquationSpec(DTO):
             raise ValueError("solve_for must list distinct declared parameters")
         if self.kind == "ode" and (len(self.independent) != 1 or self.traveling_wave):
             raise ValueError("ODE requires one coordinate and no traveling_wave")
-        if self.kind == "pde" and (
-            len(self.independent) != 2 or self.traveling_wave is None
-        ):
-            raise ValueError(
-                "PDE requires spatial and temporal coordinates and traveling_wave"
-            )
+        if self.kind == "pde" and len(self.independent) != 2:
+            raise ValueError("PDE requires spatial and temporal coordinates")
         wave = self.traveling_wave
         try:
             parse_equation(
