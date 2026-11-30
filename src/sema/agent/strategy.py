@@ -42,44 +42,42 @@ def next_trial(tools: ToolExecutor, pending: list[SolveArgs]) -> SolveArgs:
         for item in analysis.get("fractional_pole_orders", [])
     }
     attempted = Counter()
-    runtimes = Counter()
+    auxiliary_attempts = Counter()
     discoveries = Counter()
     for item in tools.state.hypotheses.values():
         if "group" not in item:
             continue
         group = item["group"]
         attempted[group] += 1
-        runtimes[group] += item.get("cas_seconds", 0)
+        if item["degree"]:
+            auxiliary_attempts[item["auxiliary"]] += 1
         discoveries[group] += item.get("new_profiles", 0)
-    remaining = tools.budget()
-    allowance = min(value for value in remaining.values() if value is not None)
 
     def priority(trial: SolveArgs) -> tuple:
         group = trial_group(trial)
         samples = attempted[group]
         symbolic = sum(item.mode != "fixed" for item in trial.coefficients.values())
         size = tools.complexity(trial)["score"]
-        projected = (runtimes[group] + size * 0.025) / (samples + 1)
         override = tools.state.priorities.get(tools.trial_key(trial), 0)
         balanced = (
             Fraction(trial.degree, trial.root_degree or 1) in orders or not orders
         )
-        seed = group == "base" and trial.family == "polynomial" and balanced
-        seed_missing = attempted["base"] < 2 and override <= 0
+        seed = group == "base" and trial.family == "polynomial"
+        uncovered = not auxiliary_attempts[trial.auxiliary]
         preferred = trial.auxiliary in tools.request.auxiliary_equations
         return (
-            seed_missing and not seed,
-            seed_missing and seed and not preferred,
+            not balanced,
+            not uncovered,
+            uncovered and not seed,
+            uncovered and not preferred,
             samples > 0 and override <= 0,
             samples // 2 - override,
-            not balanced,
-            projected > allowance,
             # In a new group, try the joint search before fixed-coefficient
-            # slices, provided it fits the remaining computation budget.
+            # slices. The operation budget separately limits expensive systems.
             bool(trial.coefficients)
             and any(value.mode == "fixed" for value in trial.coefficients.values())
             and not samples,
-            projected / (1 + min(2, discoveries[group]) / (samples + 1)),
+            Fraction(size * (samples + 1), samples + 1 + min(2, discoveries[group])),
             -symbolic,
         )
 
@@ -134,6 +132,27 @@ def planned_coverage(tools: ToolExecutor, reason: str | None = None) -> dict:
     }
 
 
+async def _retry_interrupted(tools: ToolExecutor) -> None:
+    if tools.state.resumed_from:
+        previous = next(
+            (
+                item
+                for item in reversed(list(tools.state.hypotheses.values()))
+                if item.get("trial")
+                and item["status"] in {"interrupted", "cancelled", "budget_exhausted"}
+                and not any(
+                    other.get("retry_of") == item["id"]
+                    for other in tools.state.hypotheses.values()
+                )
+            ),
+            None,
+        )
+        if previous:
+            await tools.dispatch(
+                "list_hypotheses", json.dumps({"id": previous["id"], "retry": True})
+            )
+
+
 async def complete_hypothesis_coverage(tools: ToolExecutor) -> None:
     exhaustive = (
         tools.request.mode in {"baseline", "heuristic"}
@@ -160,6 +179,7 @@ async def complete_hypothesis_coverage(tools: ToolExecutor) -> None:
         await tools.dispatch("select_traveling_wave", "{}", phase_origin="coverage")
         if tools.needs_reduction:
             return
+    await _retry_interrupted(tools)
     pending_keys = {item["trial_key"] for item in tools.pending_trials()}
     pending = [
         trial
@@ -213,6 +233,7 @@ async def deterministic(tools: ToolExecutor) -> str:
     targets = tools.request.target_solution_types
     if "nonconstant" in targets and tools.needs_reduction:
         await tools.dispatch("select_traveling_wave", "{}")
+    await _retry_interrupted(tools)
     data = tools.state.analysis
     orders = set(data.get("pole_orders", data.get("logistic_degrees", [])))
     catalog = tools.catalog()

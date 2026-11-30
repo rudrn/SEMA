@@ -67,7 +67,12 @@ class ResearchState:
                     "hypothesis_id": item["id"],
                 }
             if item.get("branch_status") == "pending":
-                item.update(status="timeout", branch_status="timeout")
+                status = (
+                    "interrupted"
+                    if item["status"] in {"running", "interrupted", "cancelled"}
+                    else "timeout"
+                )
+                item.update(status=status, branch_status=status)
             self.hypotheses[item["id"]] = item
         self.solutions = {item["id"]: item for item in checkpoint.get("solutions", [])}
         self.candidates.update(self.solutions)
@@ -156,6 +161,8 @@ class ResearchState:
                         for group in ("exclusions", "relations", "conditions")
                     },
                 }
+            if candidate.get("implicit_auxiliary"):
+                comparison["implicit_auxiliary"] = candidate["implicit_auxiliary"]
             identity = fingerprint(comparison)[:24]
             status = verification["status"]
             item = {"id": identity, "hypothesis_id": hypothesis_id, **candidate}

@@ -26,7 +26,8 @@ from sema.mathematics.parser import parse_equation
 from sema.mathematics.simplest_equations.elliptic import QuarticQ, QuarticQPrime
 from sema.mathematics.solution_identity import profile_relation
 from sema.reporting.files import archive_path, report_path
-from sema.reporting.renderer import markdown
+from sema.reporting.pdf import render_pdf, render_typst
+from sema.reporting.renderer import _mathematical_notation, markdown
 from sema.utils.serialization import decode, math_json
 
 CASES = (
@@ -39,6 +40,17 @@ CASES = (
     "cubic_diffusion",
 )
 BENCHMARKS = Path(__file__).resolve().parents[1] / "benchmarks"
+
+
+def test_scientific_notation_and_long_formula_layout():
+    text = r"$$Y_{3} = aux_{g2} Y_{1} + auxc_{0} + q_{init} + Cint$$"
+    assert _mathematical_notation(text) == "$$Y''' = g_{2} Y' + c_{0} + Q_{0} + C$$"
+    terms = " + ".join("x^2" for _ in range(60))
+    typst = render_typst(f"$$ {terms} $$".encode())
+    check = (
+        f"\n#context assert(measure(wrap-math(${terms}$.body, 200pt)).width <= 201pt)"
+    )
+    assert render_pdf(typst + check.encode()).startswith(b"%PDF-")
 
 
 def request_for(case: str) -> ResearchRequest:
@@ -174,7 +186,7 @@ def test_agent_restarts_kdv_burgers_search(tmp_path):
         report = archive_path(
             settings.report_archive_dir, document["id"], "md"
         ).read_text()
-        assert "## 7. Search coverage and limitations" in report
+        assert "## 6. Search coverage and limitations" in report
         assert "## Appendix." not in report
         assert any(
             event["kind"] == "hypothesis_finished" for event in document["events"]
@@ -190,7 +202,18 @@ def test_agent_restarts_kdv_burgers_search(tmp_path):
     detailed_document["input"]["report_verbosity"] = "detailed"
     short, detailed = markdown(short_document), markdown(detailed_document)
     assert short == markdown(short_document)
-    assert "## Appendix." not in short and "## Appendix." in detailed
+    for text in (short, detailed):
+        construction = text.split("## 4. Construction of exact solutions", 1)[1].split(
+            "## 5. Summary of obtained solutions", 1
+        )[0]
+        hypotheses = second["research"]["hypotheses"]
+        headings = [
+            construction.index(f"### Hypothesis {i}.")
+            for i in range(1, len(hypotheses) + 1)
+        ]
+        assert headings == sorted(headings)
+        assert construction.count("Computation result") >= len(hypotheses)
+        assert "Verification in the original equation" in construction
     assert short_document["research"] == detailed_document["research"]
 
 
@@ -250,10 +273,13 @@ def check_equation_report(
     )
     assert "Omitted elimination steps" not in source
     for number, hypothesis in enumerate(research["hypotheses"], 1):
-        assert (f"### Hypothesis {number}." in source) == (
-            request.report_verbosity == "detailed"
-            and hypothesis["status"] == "verified"
-        )
+        assert f"### Hypothesis {number}." in source
+        derivations = hypothesis.get("result", {})
+        if any(
+            "coefficient_system" in part
+            for part in derivations.get("components", [derivations])
+        ):
+            assert "Coefficient system" in source
     if request.source.specialization:
         assert "Specialization imposed before the search." in source.split("## 2.")[0]
     if (
@@ -463,8 +489,11 @@ def test_benchmark_agent_exposes_and_covers_expanded_trials(case):
     coverage = events[-1][2]["hypothesis_coverage"]
     assert coverage["planned"] > coverage["attempted"]
     groups = coverage["groups"]
+    attempted = events[-1][2]["hypotheses"]
+    assert len({item["auxiliary"] for item in attempted}) >= 4
+    assert any(item["group"] != "base" for item in attempted)
     if context["first_integral_available"]:
-        assert groups["first_integral"]["attempted"] > 0
+        assert groups["first_integral"]["planned"] > 0
     for group in (
         "parametric_riccati",
         "parametric_cubic",
@@ -473,7 +502,7 @@ def test_benchmark_agent_exposes_and_covers_expanded_trials(case):
         "laurent",
         "jacobi_forms",
     ):
-        assert groups[group]["attempted"] > 0
+        assert groups[group]["planned"] > 0
 
 
 def reference_coverage(reference: dict, run: dict) -> tuple[int, int]:

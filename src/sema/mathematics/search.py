@@ -1,4 +1,5 @@
 from dataclasses import replace
+from time import monotonic
 
 import sympy as sp
 
@@ -268,6 +269,7 @@ def solve_ansatz(
     require_integral: bool = False,
     timings: Timings | None = None,
     branch_seconds: float | None = None,
+    verification_deadline: float | None = None,
     extend_domain: bool = False,
     prepared: sp.Tuple | None = None,
     unresolved_systems: sp.Tuple | None = None,
@@ -398,6 +400,11 @@ def solve_ansatz(
                 (leading_condition,) if leading_condition is not None else (),
             )
     unknowns = (*coefficients, *(equation.parameters[name] for name in solve_for))
+    evidence["unknowns"] = unknowns
+    evidence["ansatz_conditions"] = conditions
+    substituted = residual.xreplace(dict(zip(jets, derivatives, strict=True)))
+    if sp.count_ops(substituted) <= 180:
+        evidence["substituted_profile_residual"] = substituted
     if elimination == "reverse":
         unknowns = unknowns[::-1]
     system = tuple(value for _, value in terms)
@@ -441,6 +448,10 @@ def solve_ansatz(
         (*equation.parameters, *(item.name for item in equation.coordinates))
     )
     for branch_index, branch in enumerate(algebra.branches, 1):
+        if verification_deadline is not None and monotonic() >= verification_deadline:
+            for pending in algebra.branches[branch_index - 1 :]:
+                algebra.preserve(pending, "verification time allowance reached")
+            break
         values = _simplify_numeric_values(branch.values)
         specialized = replace(
             auxiliary,
@@ -461,7 +472,15 @@ def solve_ansatz(
             else (Profile(sp.S.Zero),)
         )
         if not realizations:
-            algebra.failure("inconsistent", "no real nonconstant auxiliary profile")
+            if specialized.rhs.is_zero is True or (
+                len(specialized.variables) == 2
+                and specialized.rhs.is_nonpositive is True
+            ):
+                algebra.failure("inconsistent", "no real nonconstant auxiliary profile")
+            else:
+                algebra.preserve(
+                    branch, "no supported auxiliary realization established"
+                )
         for realization in realizations:
             candidate_auxiliary = specialized
             if (
@@ -544,6 +563,10 @@ def solve_ansatz(
                 candidate["auxiliary_profile"] = candidate[
                     "auxiliary_profile"
                 ].xreplace({phase_probe: phase})
+            candidate["phase_exclusions"] = tuple(
+                expression.xreplace({phase_probe: xi + equation.shift})
+                for expression in candidate["coordinate_exclusions"]
+            )
             candidate["coordinate_exclusions"] = tuple(
                 expression.xreplace({phase_probe: phase})
                 for expression in candidate["coordinate_exclusions"]

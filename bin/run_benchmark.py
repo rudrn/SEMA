@@ -51,11 +51,29 @@ async def compare(options: argparse.Namespace) -> None:
                 report = await manager.report_document(finished)
                 metrics = report["research"].get("metrics", {})
                 usage = report["research"].get("usage", {})
+                model_participated = any(
+                    event["kind"] == "agent_turn"
+                    and event["payload"].get("tool_count", 0) > 0
+                    for event in report["events"]
+                )
+                provider_failure = next(
+                    (
+                        event["payload"]["reason"]
+                        for event in report["events"]
+                        if event["kind"] == "agent_provider_unavailable"
+                    ),
+                    None,
+                )
+                effective_mode = mode
+                if mode == "agent" and (provider_failure or not model_participated):
+                    effective_mode = "agent_with_fallback"
                 print(
                     json.dumps(
                         {
                             "equation": path.stem,
                             "mode": mode,
+                            "effective_mode": effective_mode,
+                            "provider_failure": provider_failure,
                             "repeat": repeat + 1,
                             "run_id": row["id"],
                             "status": report["status"],
@@ -65,11 +83,7 @@ async def compare(options: argparse.Namespace) -> None:
                             ),
                             "tokens": usage.get("tokens", 0),
                             "model_turns_completed": usage.get("agent_steps", 0),
-                            "model_participated": any(
-                                event["kind"] == "agent_turn"
-                                and event["payload"].get("tool_count", 0) > 0
-                                for event in report["events"]
-                            ),
+                            "model_participated": model_participated,
                             **{
                                 key: value
                                 for key, value in metrics.items()

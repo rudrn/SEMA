@@ -3,9 +3,11 @@
 import asyncio
 import json
 
+import pytest
 import sympy as sp
 
 from sema.agent.state import ResearchState
+from sema.agent.strategy import complete_hypothesis_coverage
 from sema.application.contracts import ResearchRequest
 from sema.application.research import conduct
 from sema.application.trial import SolveArgs
@@ -14,9 +16,10 @@ from sema.bootstrap import running_manager
 from sema.config import Limits, Settings
 from sema.llm.base import StructuredResponse, ToolCall
 from sema.llm.fake import FakeProvider
+from sema.mathematics.simplest_equations.elliptic import WeierstrassP
 from sema.mathematics.solution_identity import profile_relation
-from sema.tools.executor import ToolExecutor
-from sema.utils.serialization import math_json
+from sema.tools.executor import BudgetExhausted, ToolExecutor
+from sema.utils.serialization import decode, math_json
 
 
 async def discard(*_):
@@ -42,6 +45,40 @@ def request(mode="heuristic", **extra):
 
 async def worker(payload, _timeout):
     return math_json(execute(payload))
+
+
+def test_coverage_gives_each_auxiliary_a_balanced_turn_and_reserves_time():
+    async def run():
+        attempts = []
+
+        async def math(payload, seconds):
+            if payload["action"] == "analyze":
+                return await worker(payload, seconds)
+            attempts.append((payload["auxiliary"], payload["degree"], seconds))
+            return {"status": "inconsistent", "coefficient_system": []}
+
+        spec = request(expand_auxiliary_search=True)
+        state = ResearchState(discard)
+        tools = ToolExecutor(spec, Limits(60, 8, 4, 6, None, 3, 12), state, math)
+        await tools.analyze()
+        with pytest.raises(BudgetExhausted, match="tool_calls"):
+            await complete_hypothesis_coverage(tools)
+        return attempts
+
+    attempts = asyncio.run(run())
+    assert {name for name, _, _ in attempts} == {
+        "logistic",
+        "riccati",
+        "jacobi",
+        "weierstrass",
+        "cubic",
+        "quartic",
+    }
+    assert all(weight == 2 for _, weight, _ in attempts)
+    assert attempts[0][2] <= 2
+    assert [name for name, _, _ in attempts] == [
+        name for name, _, _ in asyncio.run(run())
+    ]
 
 
 def test_affine_riccati_and_redundant_basis_share_a_proof_key():
@@ -128,6 +165,83 @@ def test_compared_modes_share_joint_parameters_and_are_name_independent():
     assert asyncio.run(proposed("unseen-name")) == asyncio.run(
         proposed("renamed-control")
     )
+
+
+def test_weierstrass_search_preserves_both_free_invariants():
+    async def run():
+        spec = request(
+            equation={
+                "kind": "ode",
+                "expression": "y3-12*y*y1",
+                "dependent": "y",
+                "independent": ["x"],
+            }
+        )
+        state = ResearchState(discard)
+        tools = ToolExecutor(spec, Limits(30, 15, 4, 10, None, 3), state, worker)
+        await tools.analyze()
+        result = await tools.dispatch(
+            "solve_with_ansatz",
+            json.dumps(
+                {
+                    "auxiliary": "weierstrass",
+                    "degree": 2,
+                    "coefficients": {p: {"mode": "free"} for p in ("g2", "g3")},
+                }
+            ),
+        )
+        assert result["status"] == "verified"
+        for candidate in state.solutions.values():
+            profile = decode(candidate["profile"]["ast"])
+            if profile.func is WeierstrassP:
+                _, g2, g3 = profile.args
+                assert g2.is_Symbol and g3.is_Symbol and g2 != g3
+                assert decode(candidate["verification"]["residual"]["ast"]) == 0
+                break
+        else:
+            raise AssertionError("General Weierstrass family was not verified")
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(("constant", "function"), [(1, sp.tan), (0, None)])
+def test_riccati_real_regimes_reach_original_equation_verification(constant, function):
+    async def run():
+        spec = request(
+            equation={
+                "kind": "ode",
+                "expression": f"y1-y**2-{constant}",
+                "dependent": "y",
+                "independent": ["x"],
+            }
+        )
+        state = ResearchState(discard)
+        tools = ToolExecutor(spec, Limits(10, 3, 4, 10, None, 2), state, worker)
+        await tools.analyze()
+        result = await tools.dispatch(
+            "solve_with_ansatz",
+            json.dumps(
+                {
+                    "auxiliary": "riccati",
+                    "degree": 1,
+                    "coefficients": {
+                        name: {"mode": "fixed", "value": value}
+                        for name, value in {"a": 1, "b": 0, "c": constant}.items()
+                    },
+                }
+            ),
+        )
+        assert result["status"] == "verified"
+        for candidate in state.solutions.values():
+            solution = decode(candidate["profile"]["ast"])
+            x = next(symbol for symbol in solution.free_symbols if symbol.name == "x")
+            assert sp.trigsimp(solution.diff(x) - solution**2 - constant) == 0
+            assert candidate["coordinate_exclusions"]
+            assert (
+                solution.has(function) if function else solution.is_rational_function(x)
+            )
+
+    asyncio.run(run())
 
 
 def test_prepared_coefficients_are_reused_and_rational_result_is_verified():
@@ -232,6 +346,39 @@ def test_resume_does_not_repeat_completed_hypotheses_and_preserves_unresolved(tm
             assert len(jobs) == 2 and jobs[0] != jobs[1]
             second = await manager.report_document(second)
             assert second["research"]["metrics"]["unresolved_branches"] == 1
+
+    asyncio.run(run())
+
+
+def test_resume_retries_interrupted_hypothesis_before_new_trials():
+    async def run():
+        attempted = []
+
+        async def math(payload, timeout):
+            if payload["action"] == "analyze":
+                return await worker(payload, timeout)
+            attempted.append(payload["trial"])
+            return {"status": "timeout"}
+
+        spec = request(expand_auxiliary_search=True)
+        limits = Limits(10, 3, 4, 1, None, 2)
+        state = ResearchState(discard)
+        tools = ToolExecutor(spec, limits, state, math)
+        await tools.analyze()
+        trial = SolveArgs(auxiliary="weierstrass", degree=2)
+        await tools.dispatch("solve_with_ansatz", trial.model_dump_json())
+        interrupted = next(iter(state.hypotheses.values()))
+        interrupted.update(status="interrupted", branch_status="interrupted")
+
+        restored = ResearchState(discard)
+        restored.restore({**state.snapshot(), "resumed_from": "previous"})
+        continuation = ToolExecutor(spec, limits, restored, math)
+        continuation.prepare_plan()
+        with pytest.raises(BudgetExhausted, match="tool_calls"):
+            await complete_hypothesis_coverage(continuation)
+        assert restored.hypotheses[interrupted["id"]]["status"] == "interrupted"
+        assert attempted[-1] == {**attempted[0], "elimination": "reverse"}
+        assert len(attempted) == 2
 
     asyncio.run(run())
 
@@ -431,6 +578,11 @@ def test_duplicate_affine_riccati_reuses_candidate_ids_and_returns_transport():
         )
         assert logistic["status"] == "inconsistent"
         assert state.metrics["catalog_results_reused"] > 0
+        assert (
+            state.metrics["catalog_equivalents_with_result"]
+            >= state.metrics["catalog_results_reused"]
+        )
+        assert state.metrics["duplicates_prevented"] == 0
         ordinary = {"auxiliary": "riccati", "degree": 1}
         solved = await tools.dispatch("solve_with_ansatz", json.dumps(ordinary))
         alias = await tools.dispatch(
@@ -452,6 +604,13 @@ def test_duplicate_affine_riccati_reuses_candidate_ids_and_returns_transport():
         transform = alias["parameter_transport"]
         assert transform["phase_scale_squared"] == "1"
         assert transform["source_b"] == "0" and transform["target_b"] == "2"
+        q = sp.Symbol("Q", real=True)
+        a, b, target_a, target_b = (
+            sp.Rational(transform[key])
+            for key in ("source_a", "source_b", "target_a", "target_b")
+        )
+        mapped = (a * q + (b - target_b) / 2) / target_a
+        assert sp.expand(mapped.diff(q) * (1 - q**2) - (2 * mapped - mapped**2)) == 0
         assert state.metrics["duplicates_prevented"] == 1
 
     asyncio.run(run())

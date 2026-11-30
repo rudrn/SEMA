@@ -3,6 +3,7 @@
 import json
 import sys
 from dataclasses import asdict, replace
+from time import monotonic
 
 import sympy as sp
 from pydantic import ValidationError
@@ -194,6 +195,12 @@ def execute(payload: dict) -> dict:
             return packet if isinstance(packet, sp.Tuple) else None
 
         timings = Profile()
+        verification_seconds = payload.get("verification_seconds")
+        verification_deadline = (
+            monotonic() + verification_seconds
+            if verification_seconds is not None
+            else None
+        )
         results = [
             solve_ansatz(
                 equation,
@@ -206,7 +213,10 @@ def execute(payload: dict) -> dict:
                 or (spec.first_integral and spec.kind == "pde"),
                 require_integral=trial.integrate,
                 timings=timings,
-                branch_seconds=payload.get("branch_seconds"),
+                branch_seconds=payload["branch_seconds"] / len(laws)
+                if "branch_seconds" in payload
+                else None,
+                verification_deadline=verification_deadline,
                 extend_domain=payload.get("extend_domain", False),
                 prepared=saved("prepared_systems", index),
                 unresolved_systems=saved("unresolved_systems", index),

@@ -46,7 +46,11 @@ class MathProcess:
                 ):
                     # Cooperative algebra cutoff leaves a margin for evidence and
                     # verification. The process deadline remains authoritative.
-                    payload = {**payload, "branch_seconds": timeout * 0.65}
+                    payload = {
+                        **payload,
+                        "branch_seconds": timeout * 0.50,
+                        "verification_seconds": timeout * 0.70,
+                    }
                 output, _ = await process.communicate(json.dumps(payload).encode())
             if process.returncode == 0 and len(output) <= MAX_OUTPUT:
                 result = json.loads(output)

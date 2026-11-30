@@ -135,7 +135,9 @@ class SQLiteRepository:
             row.research = {
                 **state,
                 "hypotheses": [
-                    {**item, "status": status} if item["status"] == "running" else item
+                    {**item, "status": status, "branch_status": status}
+                    if item["status"] == "running"
+                    else item
                     for item in state["hypotheses"]
                 ],
             }

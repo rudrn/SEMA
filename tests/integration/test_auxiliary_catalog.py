@@ -99,11 +99,11 @@ def test_catalog_case_via_math_process(case, function, count):
     )
     assert "The original equation holds identically" in report
     if case in ("riccati", "jacobi", "log_derivative"):
-        assert "connected open sets satisfying" in report
+        assert "connected open sets where" in report
     if case == "log_derivative":
         assert "powers of $Q'/Q$" in report
     if case == "jacobi_quartic":
-        assert "## 5. Exact solutions" in report
+        assert "## 4. Construction of exact solutions" in report
         assert "initial-value problem" in report
         assert all(solution["implicit_auxiliary"] for solution in snapshot["solutions"])
     if case in ("jacobi", "jacobi_quartic", "weierstrass"):

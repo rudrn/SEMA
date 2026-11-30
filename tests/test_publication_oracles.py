@@ -2,7 +2,14 @@ from pathlib import Path
 
 import pytest
 import sympy as sp
-from compare_publications import ORACLES, Oracle, S, compare_oracle, published_recovery
+from compare_publications import (
+    ORACLES,
+    Oracle,
+    S,
+    compare_oracle,
+    historical_recovery,
+    published_recovery,
+)
 
 from sema.application.contracts import ResearchRequest
 from sema.mathematics.parser import parse_equation
@@ -83,3 +90,36 @@ def test_post_run_oracle_distinguishes_match_inclusion_and_no_result():
             {"input": {"equation": {"name": name}}, "research": {"solutions": []}}
         ).values()
     ) == ["not_found"]
+
+
+def test_historical_recovery_traces_unresolved_equivalent_hypotheses():
+    def run(hypotheses, solutions, families, plan=()):
+        return {
+            "input": {"equation": {"expression": "y1-y"}},
+            "status": "budget_exhausted",
+            "research": {
+                "hypotheses": hypotheses,
+                "solutions": solutions,
+                "solution_families": families,
+                "analysis": {"admissible_hypotheses": plan},
+            },
+        }
+
+    alias = {"trial_key": "source"}
+    old = run(
+        [{"id": "h1", **alias}],
+        [{"id": "s1", "hypothesis_id": "h1"}],
+        [{"realizations": [{"id": "s1"}]}],
+    )
+    representative = {"trial_key": "rep", "aliases": [alias]}
+    assert historical_recovery(old, run([], [], [], [representative])) == {
+        "budget_not_reached": 1
+    }
+    trial = {
+        "trial_key": "rep",
+        "catalog_equivalences": [alias],
+        "status": "inconclusive",
+    }
+    assert historical_recovery(old, run([trial], [], [])) == {
+        "algebra_unresolved_or_interrupted": 1
+    }

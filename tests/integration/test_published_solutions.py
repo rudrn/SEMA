@@ -211,7 +211,8 @@ def test_weierstrass_jacobi_and_degeneracy_from_general_cubic():
 
 
 @pytest.mark.parametrize(
-    ("form", "expression"), [("cn", "y2+y**3"), ("dn", "y2-3*y/2+2*y**3")]
+    ("form", "expression"),
+    [("cn", "y2+y**3"), ("dn", "y2-3*y/2+2*y**3")],
 )
 def test_jacobi_normal_forms(form, expression):
     config = ResearchRequest.model_validate(
@@ -239,6 +240,39 @@ def test_jacobi_normal_forms(form, expression):
             trial(config.equation.model_dump(), "jacobi", 1, jacobi_form=form)
         )
     )
+
+
+def test_fixed_weierstrass_laurent_profile_keeps_its_domain():
+    candidates = verified(
+        trial(
+            ode("y2-2+6*y**2+2*y**3"),
+            "weierstrass",
+            1,
+            family="laurent",
+            coefficients=fixed(g2=4, g3=1),
+        )
+    )
+    candidate = next(item for item in candidates if item["profile"].has(WeierstrassP))
+    (function,) = candidate["profile"].atoms(WeierstrassP)
+    assert candidate["polynomial"] == 1 / Q
+    assert function.args[1:] == (4, 1)
+    assert function in candidate["coordinate_exclusions"]
+    assert candidate["verification"]["residual"] == 0
+
+
+def test_verification_cutoff_retains_algebraic_branches():
+    result = execute(
+        {
+            "action": "solve",
+            "equation": ode("y1-1+y**2"),
+            "auxiliary": "riccati",
+            "degree": 1,
+            "verification_seconds": 0,
+        }
+    )
+    assert result["status"] == "inconclusive"
+    assert result["coefficient_system"]
+    assert any(branch["relations"] for branch in result["unresolved_systems"])
 
 
 def test_fractional_pole_search_verifies_original_ode_with_local_positive_root():

@@ -148,11 +148,9 @@ def test_http_fisher_report_and_sse_replay(tmp_path, mode):
                 "## 1. Problem statement",
                 "## 2. Traveling-wave reduction",
                 "## 3. Dominant balance",
-                "## 4. Search strategy",
-                "## 5. Exact solutions",
-                "## 6. Verification",
-                "## 7. Search coverage and limitations",
-                "## Appendix.",
+                "## 4. Construction of exact solutions",
+                "## 5. Summary of obtained solutions",
+                "## 6. Search coverage and limitations",
             ]
             locations = [markdown_report.index(section) for section in section_order]
             assert locations == sorted(locations)
@@ -162,8 +160,8 @@ def test_http_fisher_report_and_sse_replay(tmp_path, mode):
             assert "u_{xx}" in problem
             reduction = markdown_report[locations[1] : locations[2]]
             assert r"\xi=k x + \omega t" in reduction
-            assert r"$u_{t}$ | $\omega Y_{1}$" in reduction
-            assert r"$u_{xx}$ | $k^{2} Y_{2}$" in reduction
+            assert r"$u_{t}$ | $\omega Y'$" in reduction
+            assert r"$u_{xx}$ | $k^{2} Y''$" in reduction
             assert reduction.count("Fixed by the input") == 2
             assert r"\log\frac{1-Q}{Q}=\xi" in markdown_report
             answer = markdown_report[locations[4] : locations[5]]
@@ -182,7 +180,7 @@ def test_http_fisher_report_and_sse_replay(tmp_path, mode):
                 for paragraph in report["research"]["report_narrative"][
                     "sections"
                 ].values():
-                    assert paragraph in markdown_report
+                    assert paragraph not in markdown_report
             else:
                 assert "report_narrative" not in report["research"]
             pdf = await client.get(url + "/report", params={"format": "pdf"})

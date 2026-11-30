@@ -222,15 +222,19 @@ def historical_recovery(reference: dict, run: dict) -> Counter:
     old, new = reference["research"], run["research"]
     old_trials = {entry["id"]: entry for entry in old["hypotheses"]}
     planned = {
-        entry["trial_key"]
+        trial["trial_key"]
         for entry in new.get("analysis", {}).get("admissible_hypotheses", [])
-        if "trial_key" in entry
+        for trial in (entry, *entry.get("aliases", []))
+        if "trial_key" in trial
     }
     new_trials = {entry["trial_key"]: entry for entry in new["hypotheses"]}
-    reuse = {
-        alias["trial_key"]
+    representatives = {
+        alias["trial_key"]: entry
         for entry in new["hypotheses"]
-        for alias in (*entry.get("catalog_reuses", []), *entry.get("aliases", []))
+        for alias in (
+            *entry.get("catalog_equivalences", entry.get("catalog_reuses", [])),
+            *entry.get("aliases", []),
+        )
     }
     old_profiles = {entry["id"]: entry for entry in old["solutions"]}
     new_profiles = {entry["id"]: entry for entry in new["solutions"]}
@@ -278,15 +282,16 @@ def historical_recovery(reference: dict, run: dict) -> Counter:
             reasons = set()
             for profile in missing:
                 key = old_trials[profile["hypothesis_id"]]["trial_key"]
-                trial = new_trials.get(key)
-                if key in reuse and trial is None:
-                    reasons.add("canonicalization_requires_review")
-                elif trial is not None and (
+                direct = new_trials.get(key)
+                trial = direct or representatives.get(key)
+                if trial is not None and (
                     trial.get("result", {}).get("unresolved_branches")
                     or trial["status"]
                     in {"timeout", "inconclusive", "running", "budget_exhausted"}
                 ):
                     reasons.add("algebra_unresolved_or_interrupted")
+                elif direct is None and trial is not None:
+                    reasons.add("canonicalization_requires_review")
                 elif trial is not None and trial["status"] in {
                     "verified",
                     "inconsistent",

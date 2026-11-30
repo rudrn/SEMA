@@ -192,7 +192,7 @@ def test_fake_harness_deduplicates_recovers_and_uses_only_proofs():
     assert "incorrect claim" not in writer_messages[1]["content"]
     draft = writer_messages[1]["content"]
     assert "## 1. Problem statement" in draft
-    assert "## 5. Exact solutions" in draft
+    assert "## 4. Construction of exact solutions" in draft
     assert r"\mathcal{R} \equiv 0" in draft
     assert draft.count("**Nonconstant particular solution") == 1
     assert draft.count("**Constant particular solution") == 2

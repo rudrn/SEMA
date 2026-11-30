@@ -84,8 +84,17 @@ async def conduct(
                             reserved = min(reserved, cas + min(2.0, cas / 4))
                         agent_deadline = now + remaining - reserved
                     try:
-                        async with asyncio.timeout_at(agent_deadline):
-                            outcome = "completed", await investigate(tools, provider)
+                        cas_left = tools.budget()["cas_seconds"]
+                        if request.expand_auxiliary_search and cas_left is not None:
+                            tools.coverage_cas_reserve = cas_left / 3
+                        try:
+                            async with asyncio.timeout_at(agent_deadline):
+                                outcome = (
+                                    "completed",
+                                    await investigate(tools, provider),
+                                )
+                        finally:
+                            tools.coverage_cas_reserve = 0.0
                     except TimeoutError:
                         state.record_interrupted_operation()
                         await state.event(
@@ -93,7 +102,13 @@ async def conduct(
                         )
                         outcome = "completed", "coverage_time_reserved"
                     except BudgetExhausted as error:
-                        outcome = "budget_exhausted", str(error)
+                        reason = str(error)
+                        outcome = (
+                            "completed"
+                            if reason == "coverage_cas_reserved"
+                            else "budget_exhausted",
+                            reason,
+                        )
                     except ProviderError as error:
                         if not (exhaustive or request.expand_auxiliary_search):
                             raise

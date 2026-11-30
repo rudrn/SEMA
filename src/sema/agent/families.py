@@ -61,8 +61,11 @@ def collect_families(
                 "classification": candidate.get("classification", [])[:1],
                 "free_coefficients": candidate.get("free_coefficients", []),
             }
+            identity_data = dict(data)
+            if candidate.get("implicit_auxiliary"):
+                identity_data["implicit_auxiliary"] = candidate["implicit_auxiliary"]
             identity = hashlib.sha256(
-                json.dumps(data, sort_keys=True).encode()
+                json.dumps(identity_data, sort_keys=True).encode()
             ).hexdigest()[:24]
             original_id = summary["id"]
             candidate_id = representative(original_id)

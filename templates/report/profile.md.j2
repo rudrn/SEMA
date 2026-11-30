@@ -1,0 +1,12 @@
+{% set display_profile = (solution.get('phase_profile') or solution.profile) if solution.get('phase_symbol') and solution.get('shift') else solution.profile %}
+{% set definitions, formula = compact_profile(display_profile, solution.get('phase_symbol')) %}
+{% if definitions %}
+For this profile, define the following quantities.
+
+{% for definition in definitions %}
+$$ {{ definition }} $$
+
+{% endfor %}
+{% endif %}
+$$ {{ profile_name }} = {{ formula }} $$
+

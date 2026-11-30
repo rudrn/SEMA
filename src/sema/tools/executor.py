@@ -73,6 +73,7 @@ class ToolExecutor:
             else None
         )
         self.inspected_trials: set[str] = set()
+        self.coverage_cas_reserve = 0.0
 
     @property
     def needs_reduction(self) -> bool:
@@ -191,6 +192,11 @@ class ToolExecutor:
                         "cas_time" if name == "cas_seconds" else "wall_time"
                     )
                 seconds = min(remaining[name], seconds)
+        if self.coverage_cas_reserve and remaining["cas_seconds"] is not None:
+            share = remaining["cas_seconds"] - self.coverage_cas_reserve
+            if share <= 0:
+                raise BudgetExhausted("coverage_cas_reserved")
+            seconds = min(seconds, share)
         started = monotonic()
         try:
             result = await self.math(payload, seconds)
@@ -285,9 +291,10 @@ class ToolExecutor:
             if key in unique:
                 previous = unique[key]
                 if previous != trial:
-                    self._canonical.setdefault(key, []).append(
-                        self.alias(previous, trial, method)
-                    )
+                    aliases = self._canonical.setdefault(key, [])
+                    alias = self.alias(previous, trial, method)
+                    if alias not in aliases:
+                        aliases.append(alias)
             else:
                 unique[key] = trial
         self._queue = unique
@@ -763,7 +770,14 @@ class ToolExecutor:
             None,
         )
         if not previous or (
-            previous.get("branch_status") not in {"timeout", "unresolved"}
+            previous.get("branch_status")
+            not in {
+                "timeout",
+                "unresolved",
+                "interrupted",
+                "cancelled",
+                "budget_exhausted",
+            }
             and not previous.get("result", {}).get("unresolved_branches")
         ):
             return {"status": "error", "code": "retry_requires_unresolved_trial"}
@@ -953,6 +967,23 @@ class ToolExecutor:
             **({"retry_of": retry_of} if retry_of else {}),
             auxiliary_parameters=self.auxiliary_parameters.get(auxiliary, {}),
         )
+        equivalences = []
+        if not retry_of:
+            planned = self._planned_representative(canonical)
+            if planned is not None:
+                members = [
+                    planned,
+                    *(
+                        SolveArgs.model_validate(item["trial"])
+                        for item in self._canonical.get(canonical, [])
+                    ),
+                ]
+                equivalences = [
+                    self.alias(trial, item, self.canonical_key(item)[1])
+                    for item in members
+                    if item != trial
+                ]
+                hypothesis["catalog_equivalences"] = equivalences
         self.state.hypotheses[identity] = hypothesis
         await self.state.event(
             "hypothesis_started",
@@ -988,11 +1019,19 @@ class ToolExecutor:
         if retry_of:
             seconds = self.limits.tool_seconds
         elif self.optimized and self.request.mode != "baseline":
-            symbolic = sum(item.mode != "fixed" for item in trial.coefficients.values())
-            if symbolic >= 2:
-                remaining_cas = self.budget()["cas_seconds"]
-                if remaining_cas is not None:
-                    seconds = min(seconds, max(1.5, remaining_cas / 3))
+            remaining = self.budget()
+            available = min(value for value in remaining.values() if value is not None)
+            pending_auxiliaries = {item["auxiliary"] for item in self.pending_trials()}
+            attempted_auxiliaries = {
+                item["auxiliary"]
+                for item in self.state.hypotheses.values()
+                if item["degree"] and item["id"] != identity
+            }
+            reserve = pending_auxiliaries - attempted_auxiliaries - {auxiliary}
+            if reserve:
+                seconds = min(seconds, available / (len(reserve) + 1))
+            elif sum(item.mode != "fixed" for item in trial.coefficients.values()) >= 2:
+                seconds = min(seconds, max(1.5, available / 3))
         hypothesis["operation_seconds"] = seconds
         started = monotonic()
         try:
@@ -1019,25 +1058,16 @@ class ToolExecutor:
             result=result,
             candidates=candidates,
         )
-        if result["status"] in {"verified", "inconsistent"} and not retry_of:
-            planned = self._planned_representative(canonical)
-            if planned is not None:
-                members = [
-                    planned,
-                    *(
-                        SolveArgs.model_validate(item["trial"])
-                        for item in self._canonical.get(canonical, [])
-                    ),
-                ]
-                reused = [
-                    self.alias(trial, item, self.canonical_key(item)[1])
-                    for item in members
-                    if item != trial
-                ]
-                hypothesis["catalog_reuses"] = reused
+        if equivalences:
+            self.state.metrics["catalog_equivalents_with_result"] = (
+                self.state.metrics.get("catalog_equivalents_with_result", 0)
+                + len(equivalences)
+            )
+            if result["status"] in {"verified", "inconsistent"}:
+                hypothesis["catalog_reuses"] = equivalences
                 self.state.metrics["catalog_results_reused"] = self.state.metrics.get(
                     "catalog_results_reused", 0
-                ) + len(reused)
+                ) + len(equivalences)
         await self.state.event(
             "hypothesis_finished",
             id=identity,
@@ -1099,6 +1129,13 @@ class ToolExecutor:
             }
         lhs = self.state.solutions[left].get("solution_identity")
         rhs = self.state.solutions[right].get("solution_identity")
+        if self.state.solutions[left].get("implicit_auxiliary") != self.state.solutions[
+            right
+        ].get("implicit_auxiliary"):
+            return {
+                "status": "unproved",
+                "reason": "auxiliary initial-value problems have not been matched",
+            }
         if lhs is None or rhs is None or lhs["interval"] != rhs["interval"]:
             return {
                 "status": "unproved",
