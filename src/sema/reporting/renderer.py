@@ -87,22 +87,39 @@ def markdown(report: dict) -> str:
         key=lambda item: item["type"] != "nonconstant",
     )
     proof_locations = {}
+    verified_branches = set()
+    integrated = None
     for number, hypothesis in enumerate(report["research"].get("hypotheses", []), 1):
         result = hypothesis.get("result", {})
         summary = iter(hypothesis.get("candidates", []))
         for component, part in enumerate(result.get("components", [result]), 1):
-            for branch, _ in enumerate(part.get("candidates", []), 1):
+            integrated = integrated or part.get("first_integral")
+            for branch, candidate in enumerate(part.get("candidates", []), 1):
                 item = next(summary, None)
                 if item and item["status"] == "verified":
+                    verified_branches.add(
+                        (number, component, candidate.get("algebraic_branch", branch))
+                    )
                     section = f"hypothesis {number}"
                     if result.get("components"):
                         section += f", component {component}"
                     proof_locations.setdefault(item["id"], []).append(
                         f"{section}, branch {branch}"
                     )
+    families = report["research"].get("solution_families", [])
+    by_id = {item.get("id"): item for item in solutions}
+    groups = [
+        [by_id[item["id"]] for item in family["realizations"] if item["id"] in by_id]
+        for family in families
+    ] or [[solution] for solution in solutions]
     return templates.get_template("report/report.md.j2").render(
         report=report,
         solutions=solutions,
+        groups=groups,
+        family_count=len(groups),
+        algebraic_branch_count=len(verified_branches),
+        verbosity=report["input"].get("report_verbosity", "standard"),
+        integrated=integrated,
         earlier_branch=_earlier_branch,
         proof_locations=proof_locations,
         events=report.get("events", []),

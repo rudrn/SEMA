@@ -1,5 +1,5 @@
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Literal
 
 import sympy as sp
@@ -8,7 +8,10 @@ from .conditions import contradicts, denominators
 from .equation import Conditions, conditions_unique, specialize
 from .reduction import bounded
 
-MAX_BRANCHES = 96
+MAX_BRANCHES = 192
+type BranchStatus = Literal[
+    "verified", "inconsistent", "unresolved", "timeout", "unsupported"
+]
 
 
 @dataclass(frozen=True)
@@ -68,10 +71,27 @@ class Branch:
 class AlgebraResult:
     branches: list[Branch] = field(default_factory=list)
     failures: list[dict] = field(default_factory=list)
+    unresolved: list[dict] = field(default_factory=list)
 
-    def failure(self, status: str, reason: str, count: int = 1) -> None:
+    def failure(self, status: BranchStatus, reason: str, count: int = 1) -> None:
         if count:
             self.failures.append({"status": status, "reason": reason, "count": count})
+
+    def preserve(self, branch: Branch, reason: str) -> None:
+        self.failure("unresolved", reason)
+        self.unresolved.append(
+            {
+                "status": "unresolved",
+                "reason": reason,
+                "equations": branch.equations,
+                "unknowns": branch.unknowns,
+                "conditions": branch.conditions,
+                "relations": tuple(
+                    sp.Eq(key, value, evaluate=False)
+                    for key, value in branch.values.items()
+                ),
+            }
+        )
 
 
 def _normalize(branch: Branch) -> Branch:
@@ -86,7 +106,9 @@ def _normalize(branch: Branch) -> Branch:
         )
         if expression == 0:
             continue
-        if not expression.free_symbols.intersection(branch.unknowns):
+        if expression.has(sp.zoo, sp.nan, sp.oo, -sp.oo):
+            conditions = conditions_unique(conditions, (sp.S.false,))
+        elif not expression.free_symbols.intersection(branch.unknowns):
             conditions = conditions_unique(conditions, (sp.Eq(expression, 0),))
         else:
             equations.append(expression)
@@ -235,13 +257,57 @@ def _compact_rational_system(branch: Branch) -> Branch:
     )
 
 
+def _exact_univariate(branch: Branch) -> list[dict[sp.Symbol, sp.Expr]] | None:
+    symbols = set().union(*(item.free_symbols for item in branch.equations))
+    if len(symbols) != 1 or not symbols.issubset(branch.unknowns):
+        return None
+    (symbol,) = symbols
+    try:
+        polynomials = [sp.Poly(item, symbol, domain=sp.QQ) for item in branch.equations]
+    except (sp.PolynomialError, sp.CoercionFailed):
+        return None
+    if max(poly.degree() for poly in polynomials) > 16:
+        return None
+    common = polynomials[0]
+    for polynomial in polynomials[1:]:
+        common = common.gcd(polynomial)
+    return [{symbol: root} for root, _ in common.real_roots(multiple=False)]
+
+
+def _eliminate_rational_system(branch: Branch) -> Branch | None:
+    """Retry small rational systems with a lexicographic elimination basis."""
+    if any(step.kind == "groebner" for step in branch.steps):
+        return None
+    symbols = set().union(*(item.free_symbols for item in branch.equations))
+    if not (2 <= len(symbols) <= 5 and 1 <= len(branch.equations) <= 12):
+        return None
+    variables = tuple(symbol for symbol in branch.unknowns if symbol in symbols)
+    if len(variables) != len(symbols):
+        return None
+    try:
+        polys = [sp.Poly(item, *variables, domain=sp.QQ) for item in branch.equations]
+        if max(poly.total_degree() for poly in polys) > 4:
+            return None
+        basis = tuple(sp.groebner(polys, *variables, order="lex").exprs)
+    except (sp.PolynomialError, sp.CoercionFailed, ValueError):
+        return None
+    if set(basis) == set(branch.equations):
+        return None
+    step = EliminationStep("groebner", None, tuple(sp.Eq(item, 0) for item in basis))
+    return replace(branch, equations=basis, steps=(*branch.steps, step))
+
+
 def solve(
     equations: tuple[sp.Expr, ...],
     unknowns: tuple[sp.Symbol, ...],
     conditions: Conditions,
+    *,
+    prefer_groebner: bool = False,
 ) -> AlgebraResult:
     """Eliminate linear equations with both pivot branches, then attempt nonlinear solving."""
-    queue = deque([_compact_rational_system(Branch(equations, unknowns, conditions))])
+    queue = deque(
+        [_compact_rational_system(_normalize(Branch(equations, unknowns, conditions)))]
+    )
     result = AlgebraResult()
     for _ in range(MAX_BRANCHES):
         if not queue:
@@ -259,28 +325,42 @@ def solve(
         if alternatives:
             queue.extend(alternatives)
             continue
+        exact = _exact_univariate(branch)
+        if exact is not None:
+            if not exact:
+                result.failure(
+                    "inconsistent", "polynomial system has no common real root"
+                )
+            queue.extend(
+                replace(branch, equations=()).assign(assignment) for assignment in exact
+            )
+            continue
+        if (
+            prefer_groebner
+            and (eliminated := _eliminate_rational_system(branch)) is not None
+        ):
+            queue.append(eliminated)
+            continue
         try:
             assignments = sp.solve(branch.equations, branch.unknowns, dict=True)
         except (NotImplementedError, ValueError):
             assignments = []
-        # SymPy's generic nonlinear result can omit exceptional parameter fibers.
-        if not assignments or any(
-            value.free_symbols - set(branch.unknowns) for value in branch.equations
+        if (
+            not assignments
+            and (eliminated := _eliminate_rational_system(branch)) is not None
         ):
-            result.failure(
-                "inconclusive", "nonlinear solver did not exhaust the branches"
-            )
+            queue.append(eliminated)
+            continue
+        # SymPy's generic nonlinear result can omit exceptional parameter fibers.
+        result.preserve(
+            branch, "nonlinear solver did not establish exhaustive coverage"
+        )
         for assignment in assignments[:MAX_BRANCHES]:
             if not assignment or any(
                 value.has(*assignment) for value in assignment.values()
             ):
-                result.failure("inconclusive", "cyclic or empty nonlinear substitution")
                 continue
             queue.append(branch.assign(assignment))
-        result.failure(
-            "inconclusive",
-            "nonlinear solution limit",
-            max(0, len(assignments) - MAX_BRANCHES),
-        )
-    result.failure("inconclusive", "algebraic branch limit", len(queue))
+    for pending in queue:
+        result.preserve(pending, "algebraic branch limit")
     return result

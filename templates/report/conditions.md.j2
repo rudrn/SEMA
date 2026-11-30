@@ -1,6 +1,10 @@
 {% if solution.parameter_relations %}
 Parameter relations {{ conditions(solution.parameter_relations) }}.
 {% endif %}
-{% if solution.verification.conditions %}
-Conditions for validity {{ conditions(solution.verification.conditions) }}.
+{% if solution.get('auxiliary_parameter_relations') %}
+Solved auxiliary coefficients {{ conditions(solution.auxiliary_parameter_relations) }}.
+{% endif %}
+{% set validity = solution.verification.get('normalized_conditions', solution.verification.conditions) %}
+{% if validity %}
+Conditions for validity {{ conditions(validity) }}.
 {% endif %}

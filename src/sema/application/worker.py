@@ -8,19 +8,31 @@ import sympy as sp
 from pydantic import ValidationError
 
 from sema.application.contracts import EquationSpec
+from sema.application.trial import FixedCoefficient, SolveArgs
 from sema.mathematics.balance import complex_amplitude_pair, dominant_balances
 from sema.mathematics.equation import InvalidEquation, UnsupportedMath
 from sema.mathematics.exposition import equation_evidence, original_latex
 from sema.mathematics.parser import parse_equation, parse_scalars
-from sema.mathematics.reduction import reduce
+from sema.mathematics.reduction import first_integral, reduce
 from sema.mathematics.search import solve_ansatz
 from sema.mathematics.simplest_equations import configure
-from sema.utils.serialization import math_json
+from sema.mathematics.simplest_equations.root import RootAuxiliary
+from sema.mathematics.solution_identity import proves_same_profile
+from sema.utils.serialization import decode, math_json
 
-MAX_OUTPUT = 2_000_000
+MAX_OUTPUT = 4_000_000
 
 
 def execute(payload: dict) -> dict:
+    if payload["action"] == "compare":
+        left, right, *conditions = decode(
+            {
+                "op": "Tuple",
+                "args": [payload["left"], payload["right"], *payload["conditions"]],
+            }
+        )
+        equivalent = proves_same_profile(left, right, tuple(conditions))
+        return {"status": "equivalent" if equivalent else "unproved"}
     spec = EquationSpec.model_validate(payload["equation"])
     wave = spec.traveling_wave
     equation = parse_equation(
@@ -44,6 +56,10 @@ def execute(payload: dict) -> dict:
             }
         residual, jets = reduce(equation)
         balances = dominant_balances(equation, include_excluded=True)
+        try:
+            first_integral_available = first_integral(residual, jets) is not None
+        except UnsupportedMath:
+            first_integral_available = False
         eligible = [item for item in balances if item.status != "excluded"]
         orders = sorted(
             {int(item.pole_order) for item in eligible if item.pole_order.is_Integer}
@@ -59,6 +75,7 @@ def execute(payload: dict) -> dict:
                 equation, spec.dependent, residual, jets, spec.solve_for
             ),
             "order": len(jets) - 1,
+            "first_integral_available": first_integral_available,
             "conditions": equation.conditions,
             "balances": [asdict(item) for item in eligible],
             "excluded_balances": [
@@ -67,6 +84,15 @@ def execute(payload: dict) -> dict:
                 if item.status == "excluded"
             ],
             "pole_orders": orders,
+            "fractional_pole_orders": [
+                {
+                    "pole_order": item.pole_order,
+                    "power_substitution": item.pole_order,
+                    "proposed_pole_order": sp.S.One,
+                }
+                for item in eligible
+                if item.pole_order.is_Rational and not item.pole_order.is_Integer
+            ],
             "logistic_degrees": orders,
             "diagnostic": None
             if orders
@@ -74,38 +100,112 @@ def execute(payload: dict) -> dict:
             "diagnostic_code": None if orders else "unsupported_balance",
         }
     if payload["action"] == "solve" and 0 <= payload["degree"] <= 8:
+        trial = SolveArgs.model_validate(
+            payload.get("trial", {"degree": payload["degree"]})
+        )
         if equation.phase is None:
-            if payload["degree"]:
+            if payload["degree"] and trial.operation != "inspect":
                 return {
                     "status": "unsupported",
                     "reason": "no profile reduction selected",
                 }
             # A constant candidate has zero derivatives in both original coordinates.
             equation = replace(equation, phase=sp.S.Zero)
-        parameters, conditions = parse_scalars(
-            payload.get("auxiliary_parameters", {}), equation.parameters
-        )
+        raw_parameters = dict(payload.get("auxiliary_parameters", {}))
+        if trial.jacobi_form is not None:
+            for i in range(5):
+                raw_parameters.pop(f"p{i}", None)
+            defaults = [
+                raw_parameters.pop(key)
+                for key in ("m", "cn_modulus", "dn_modulus")
+                if key in raw_parameters
+            ]
+            key = "m" if trial.jacobi_form == "sn" else f"{trial.jacobi_form}_modulus"
+            raw_parameters[key] = defaults[0] if defaults else "1/2"
+        symbols = dict(equation.parameters)
+        unknowns = list(spec.solve_for)
+        for key, coefficient in sorted(trial.coefficients.items()):
+            if isinstance(coefficient, FixedCoefficient):
+                raw_parameters[key] = str(coefficient.value)
+                continue
+            name = f"aux_{key}"
+            occupied = {
+                *symbols,
+                spec.dependent,
+                *spec.independent,
+                equation.shift.name,
+            }
+            while name in occupied:
+                name += "_"
+            symbols[name] = sp.Symbol(name, real=True)
+            raw_parameters[key] = name
+            if coefficient.mode == "solve":
+                unknowns.append(name)
+        parameters, conditions = parse_scalars(raw_parameters, symbols)
+        equation = replace(equation, parameters=symbols)
         family = payload.get("family", "polynomial")
+        laws = configure(payload["auxiliary"], parameters)
+        if trial.root_degree is not None:
+            if (
+                family != "polynomial"
+                or not trial.degree
+                or any(item.velocity or item.log_derivative for item in trial.basis)
+            ):
+                return {
+                    "status": "unsupported",
+                    "reason": "power substitution needs a polynomial basis",
+                }
+            laws = tuple(RootAuxiliary.from_law(law, trial.root_degree) for law in laws)
         results = [
             solve_ansatz(
                 equation,
                 auxiliary,
                 payload["degree"],
-                spec.solve_for,
+                unknowns,
                 family,
                 conditions,
+                integrate_profile=trial.integrate
+                or (spec.first_integral and spec.kind == "pde"),
+                require_integral=trial.integrate,
+                elements=tuple(
+                    (item.q, item.velocity, item.log_derivative) for item in trial.basis
+                ),
+                exact_weight=trial.exact_weight,
+                operation=trial.operation,
+                elimination=trial.elimination,
+                auxiliary_parameter_names=frozenset(symbols)
+                - frozenset(spec.parameters),
             )
-            for auxiliary in configure(payload["auxiliary"], parameters)
+            for auxiliary in laws
         ]
+        statuses = {result["status"] for result in results}
+        combined_status = next(
+            (
+                status
+                for status in (
+                    "verified",
+                    "inconclusive",
+                    "unsupported",
+                    "inconsistent",
+                )
+                if status in statuses
+            ),
+            results[0]["status"],
+        )
         return (
             results[0]
             if len(results) == 1
             else {
-                "status": "verified"
-                if any(result["status"] == "verified" for result in results)
-                else "inconclusive"
-                if any(result["status"] == "inconclusive" for result in results)
-                else results[0]["status"],
+                "status": combined_status
+                if trial.operation == "solve"
+                else next(
+                    (
+                        status
+                        for status in ("inspected", "constructed")
+                        if status in statuses
+                    ),
+                    results[0]["status"],
+                ),
                 "components": results,
                 "candidates": [
                     item for result in results for item in result.get("candidates", [])

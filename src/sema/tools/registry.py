@@ -1,22 +1,63 @@
-from typing import Annotated
+from typing import Annotated, Literal, Self
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
-from sema.application.contracts import DTO, AnsatzFamily, AuxiliaryId
+from sema.application.contracts import DTO
+from sema.application.trial import SolveArgs
 
 
 class Empty(DTO):
     pass
 
 
-class SolveArgs(DTO):
-    auxiliary: AuxiliaryId = "logistic"
-    family: AnsatzFamily = "polynomial"
-    degree: Annotated[int, Field(strict=True, ge=0, le=8)]
+class BalanceArgs(DTO):
+    offset: int = Field(default=0, ge=0)
+
+
+CandidateID = Annotated[str, Field(pattern=r"^[0-9a-f]{24}$")]
+
+
+class CandidateReference(DTO):
+    kind: Literal["candidate"]
+    id: CandidateID
 
 
 class VerifyArgs(DTO):
-    candidate_id: str = Field(pattern=r"^[0-9a-f]{24}$")
+    candidate_id: CandidateID | None = Field(
+        default=None,
+        description="A candidate ID returned in candidates by solve_with_ansatz. Hypothesis IDs address trials.",
+    )
+    reference: CandidateReference | None = None
+
+    @model_validator(mode="after")
+    def one_candidate(self) -> Self:
+        if (self.candidate_id is None) == (self.reference is None):
+            raise ValueError(
+                "provide either a candidate reference or a legacy candidate_id"
+            )
+        return self
+
+    @property
+    def resolved_id(self) -> str:
+        if self.reference is not None:
+            return self.reference.id
+        assert self.candidate_id is not None
+        return self.candidate_id
+
+
+class ProposeArgs(DTO):
+    transformation: Literal["power_substitution", "first_integral"]
+    reason: str = Field(min_length=1, max_length=240)
+
+
+class HypothesesArgs(DTO):
+    id: CandidateID | None = None
+    offset: int = Field(default=0, ge=0)
+
+
+class EquivalenceArgs(DTO):
+    left: CandidateReference
+    right: CandidateReference
 
 
 TOOLS = {
@@ -30,8 +71,8 @@ TOOLS = {
         "Inspect the original equation, phase and reduced ODE.",
     ),
     "find_dominant_balance": (
-        Empty,
-        "Get possible pole balances and compatible integer pole weights.",
+        BalanceArgs,
+        "Get possible balances and roots. Pass next_offset to inspect further results.",
     ),
     "list_simplest_equations": (
         Empty,
@@ -39,15 +80,28 @@ TOOLS = {
     ),
     "solve_with_ansatz": (
         SolveArgs,
-        "Solve and verify an ansatz of exact weight N in the selected auxiliary equation and family. "
-        "Use degree 0 for constants.",
+        "Inspect a proposed law and basis, construct its coefficient equations, or solve and verify. "
+        "For custom basis terms supply exponent triples q, velocity, log_derivative. "
+        "Set coefficient modes fixed (with exact value), free, or solve. "
+        "Set exact_weight=false to include lower weights. Use elimination=reverse to retry with another variable order.",
     ),
     "verify_solution": (
         VerifyArgs,
         "Read the symbolic verification already performed on the "
         "original equation for a candidate in this run.",
     ),
-    "list_hypotheses": (Empty, "List the hypotheses already attempted in this run."),
+    "propose_transformation": (
+        ProposeArgs,
+        "Record a mathematical proposal in the technical run. Proposals do not alter the equation.",
+    ),
+    "list_hypotheses": (
+        HypothesesArgs,
+        "List coverage and pending hypotheses, or inspect unresolved systems for one trial ID.",
+    ),
+    "compare_solutions": (
+        EquivalenceArgs,
+        "Compare two verified candidates using the canonical profile, restrictions and domains.",
+    ),
     "finish_research": (
         Empty,
         "Finish the research and produce a report from verified evidence.",

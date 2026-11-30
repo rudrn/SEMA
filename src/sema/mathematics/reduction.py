@@ -29,3 +29,27 @@ def reduce(equation: Equation) -> tuple[sp.Expr, tuple[sp.Symbol, ...]]:
     residual = equation.expression.xreplace(jet_substitutions(equation, jets, scales))
     bounded(residual)
     return residual, jets
+
+
+def first_integral(residual: sp.Expr, jets: tuple[sp.Symbol, ...]) -> sp.Expr | None:
+    """Find an autonomous polynomial primitive using the total derivative."""
+    remainder = sp.expand(residual)
+    primitive = sp.S.Zero
+    for order in range(len(jets) - 1, 0, -1):
+        highest = jets[order]
+        polynomial = sp.Poly(remainder, highest)
+        if polynomial.degree() > 1:
+            return None
+        coefficient = polynomial.coeff_monomial(highest)
+        if not coefficient:
+            continue
+        lower = jets[order - 1]
+        term = sp.Poly(coefficient, lower).integrate().as_expr()
+        primitive += term
+        derivative = sum(
+            term.diff(left) * right
+            for left, right in zip(jets[:order], jets[1 : order + 1])
+        )
+        remainder = sp.expand(remainder - derivative)
+        bounded(remainder)
+    return primitive if primitive and remainder == 0 else None

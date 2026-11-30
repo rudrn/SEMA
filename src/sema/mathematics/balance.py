@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import combinations
 from typing import Literal
 
@@ -8,7 +8,7 @@ from .conditions import contradicts, denominators, real_witness
 from .equation import Conditions, Equation, UnsupportedMath, conditions_unique
 from .reduction import reduce
 
-A = sp.Dummy("A", real=True, nonzero=True)
+A = sp.Dummy("A", complex=True, zero=False)
 P = sp.Dummy("p", real=True, positive=True)
 type Group = tuple[int, int]
 type Terms = dict[Group, list[sp.Expr]]
@@ -23,6 +23,8 @@ class Balance:
     leading_power: sp.Expr
     status: Literal["compatible", "conditional", "excluded"]
     witness: Conditions = ()
+    leading_terms: tuple[sp.Expr, ...] = ()
+    regime: Literal["generic", "degenerate"] = "generic"
 
 
 def complex_amplitude_pair(leading: sp.Expr) -> tuple[sp.Expr, ...]:
@@ -34,9 +36,21 @@ def complex_amplitude_pair(leading: sp.Expr) -> tuple[sp.Expr, ...]:
     if high - low != 2:
         return ()
     root = sp.sqrt(sp.cancel(-b / a))
-    if root.has(sp.I) and not denominators(root):
+    if root.has(sp.I):
         return (-root, root)
     return ()
+
+
+def _binomial_roots(leading: sp.Expr) -> tuple[sp.Expr, ...]:
+    terms = sp.Poly(leading, A).terms()
+    if len(terms) != 2:
+        return ()
+    ((high,), first), ((low,), second) = terms
+    degree = high - low
+    principal = (-second / first) ** sp.Rational(1, degree)
+    return tuple(
+        principal * sp.exp(2 * sp.pi * sp.I * j / degree) for j in range(degree)
+    )
 
 
 def _classified_balance(
@@ -87,13 +101,14 @@ def _at_order(order: sp.Expr, groups: Terms, conditions: Conditions) -> list[Bal
                     earlier = conditions_unique(earlier, (sp.Eq(leading, 0),))
                     continue
                 try:
-                    roots = sp.solveset(leading, A, domain=sp.S.Reals - {0})
+                    roots = sp.solveset(leading, A, domain=sp.S.Complexes - {0})
                 except (NotImplementedError, ValueError):
                     roots = None
                 amplitudes = (
                     tuple(roots)
                     if isinstance(roots, sp.FiniteSet)
-                    else (() if roots == sp.S.EmptySet else (None,))
+                    else _binomial_roots(leading)
+                    or (() if roots == sp.S.EmptySet else (None,))
                 )
                 for root in amplitudes:
                     branch = active_branch
@@ -102,14 +117,21 @@ def _at_order(order: sp.Expr, groups: Terms, conditions: Conditions) -> list[Bal
                     else:
                         branch = conditions_unique(
                             tuple(item.subs(A, root) for item in branch),
-                            (sp.Ne(root, 0), sp.Eq(sp.im(root), 0)),
+                            (sp.Ne(root, 0),),
                             denominators(root),
                         )
                     results.append(
-                        _classified_balance(order, root, leading, branch, power)
+                        replace(
+                            _classified_balance(order, root, leading, branch, power),
+                            leading_terms=tuple(terms),
+                            regime="generic" if earlier == conditions else "degenerate",
+                        )
                     )
-        # A more singular group may disappear on a special parameter fiber.
-        earlier = conditions_unique(earlier, (sp.Eq(leading, 0),))
+        # A lower-order balance is independent only when the more singular
+        # group vanishes as a polynomial in the nonzero amplitude.
+        earlier = conditions_unique(
+            earlier, tuple(sp.Eq(value, 0) for value in sp.Poly(leading, A).coeffs())
+        )
     return results
 
 

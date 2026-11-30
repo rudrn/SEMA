@@ -18,4 +18,7 @@ $$P(Q)={{ auxiliary.polynomial.latex }}, \qquad
 $$\mathcal Q''(s)=\frac12 P'(\mathcal Q(s)), \qquad \mathcal Q'(s)^2=P(\mathcal Q(s))$$
 
 The initial velocity fixes the branch. The profile holds on its real interval of continuation subject to the stated coordinate restrictions.
+{% if auxiliary.get('positive_branch') %}
+Restrict this interval to the connected component containing the initial phase on which $\mathcal Q>0$.
+{% endif %}
 {% endif %}

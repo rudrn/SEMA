@@ -112,6 +112,16 @@ class ResearchState:
             if status == "verified":
                 self.solutions.setdefault(identity, item)
             summary.append(
-                {"id": identity, "status": status, "type": candidate["type"]}
+                {
+                    "id": identity,
+                    "reference": {"kind": "candidate", "id": identity},
+                    "status": status,
+                    "branch_status": {
+                        "verified": "verified",
+                        "rejected": "inconsistent",
+                        "inconclusive": "unresolved",
+                    }[status],
+                    "type": candidate["type"],
+                }
             )
         return summary

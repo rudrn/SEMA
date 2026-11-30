@@ -100,7 +100,7 @@ def test_catalog_case_via_math_process(case, function, count):
     if case == "log_derivative":
         assert "powers of $Q'/Q$" in report
     if case == "jacobi_quartic":
-        assert "## 5. Verified particular solutions" in report
+        assert "## 5. Exact solutions" in report
         assert "initial-value problem" in report
         assert all(solution["implicit_auxiliary"] for solution in snapshot["solutions"])
     if case in ("jacobi", "jacobi_quartic", "weierstrass"):
@@ -200,6 +200,6 @@ def test_agent_can_use_configured_auxiliary_family_only():
     assert "requires Q != 0" in guide
     assert "logistic:" not in guide
     assert "Weights for polynomial terms" not in guide
-    assert events[-1][2]["report_narrative"]["status"] == "unavailable"
+    assert "report_narrative" not in events[-1][2]
     (solution,) = events[-1][2]["solutions"]
     assert check_residual("log_derivative", decode(solution["profile"]["ast"])) == 0

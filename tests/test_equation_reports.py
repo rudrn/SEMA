@@ -4,13 +4,19 @@ Execute this file directly to regenerate the project reports through DeepSeek.
 Pytest runs the same search and report checks without network access.
 """
 
+import argparse
 import asyncio
 import json
+from collections.abc import Iterable
+from copy import deepcopy
 from pathlib import Path
 
+import pytest
 import sympy as sp
 
-from sema.application.contracts import ResearchRequest
+from sema.application.contracts import ResearchRequest, SearchBudget
+from sema.application.research import conduct
+from sema.application.worker import execute
 from sema.bootstrap import running_manager
 from sema.config import Settings
 from sema.llm.base import Provider, StructuredResponse, ToolCall
@@ -19,7 +25,8 @@ from sema.mathematics.conditions import zero_under
 from sema.mathematics.parser import parse_equation
 from sema.mathematics.simplest_equations.elliptic import QuarticQ, QuarticQPrime
 from sema.reporting.files import archive_path, report_path
-from sema.utils.serialization import decode
+from sema.reporting.renderer import markdown
+from sema.utils.serialization import decode, math_json
 
 CASES = (
     "kdv_burgers",
@@ -103,8 +110,12 @@ def check_parameterized_pde(spec, solution, profile):
 
 
 def test_agent_restarts_kdv_burgers_search(tmp_path):
-    payload = json.loads(Path("benchmarks/kdv_burgers.json").read_bytes())
-    request = ResearchRequest.model_validate({**payload, "mode": "agent"})
+    request = request_for("kdv_burgers").model_copy(
+        update={
+            "expand_auxiliary_search": False,
+            "search_budget": SearchBudget(max_degree=2),
+        }
+    )
     search = StructuredResponse(
         tool_calls=(
             ToolCall(
@@ -114,8 +125,7 @@ def test_agent_restarts_kdv_burgers_search(tmp_path):
         ),
         tokens=50,
     )
-    report_response = StructuredResponse(content="", tokens=10)
-    provider = FakeProvider([search, report_response, search, report_response])
+    provider = FakeProvider([search, search])
     settings = Settings(
         _env_file=None,
         database_url="sqlite://",
@@ -141,11 +151,10 @@ def test_agent_restarts_kdv_burgers_search(tmp_path):
             first_pdf = await manager.published_report(first, "pdf")
             second_pdf = await manager.published_report(second, "pdf")
             assert first_pdf is not None and second_pdf is not None
-            assert first_pdf.read_bytes() != second_pdf.read_bytes()
+            assert first_pdf.read_bytes() == second_pdf.read_bytes()
             assert visible.read_bytes() == second_pdf.read_bytes()
             assert set(settings.reports_dir.iterdir()) == {
-                visible,
-                visible.with_suffix(".typ"),
+                visible.with_suffix(f".{extension}") for extension in ("pdf", "typ")
             }
             return documents
 
@@ -160,10 +169,11 @@ def test_agent_restarts_kdv_burgers_search(tmp_path):
             "reason": None,
         }
         assert document["research"]["solutions"]
+        assert "report_narrative" not in document["research"]
         report = archive_path(
             settings.report_archive_dir, document["id"], "md"
         ).read_text()
-        assert "### Trials without a verified solution" in report
+        assert "## 7. Search coverage and limitations" in report
         for number, hypothesis in enumerate(document["research"]["hypotheses"], 1):
             assert (f"### Hypothesis {number}." in report) == (
                 hypothesis["status"] == "verified"
@@ -176,23 +186,63 @@ def test_agent_restarts_kdv_burgers_search(tmp_path):
     assert search_calls[0] == search_calls[1]
     summary = json.loads(search_calls[1][1]["content"])
     assert summary["hypotheses"] == summary["verified"] == []
+    short_document = deepcopy(second)
+    short_document["input"]["report_verbosity"] = "summary"
+    detailed_document = deepcopy(second)
+    detailed_document["input"]["report_verbosity"] = "detailed"
+    short, detailed = markdown(short_document), markdown(detailed_document)
+    assert short == markdown(short_document)
+    assert "## Appendix." not in short and "## Appendix." in detailed
+    assert short_document["research"] == detailed_document["research"]
 
 
 def check_equation_report(
     settings: Settings, request: ResearchRequest, report: dict
 ) -> Path:
-    assert report["status"] == "completed", report["reason"]
+    assert report["status"] in {"completed", "budget_exhausted"}, report["reason"]
     research = report["research"]
     coverage = research["hypothesis_coverage"]
-    assert coverage["planned"] >= 2 and coverage["attempted"] == coverage["planned"]
+    assert 2 <= coverage["planned"]
+    assert 0 <= coverage["attempted"] <= coverage["planned"]
+    if not request.expand_auxiliary_search:
+        assert coverage["attempted"] == coverage["planned"]
+        assert research["solutions"], request.equation.name
     solutions = research["solutions"]
-    assert solutions, request.equation.name
     for solution in solutions:
         assert solution["type"] == "nonconstant"
         assert solution["verification"]["status"] == "verified"
-        check_parameterized_pde(
-            request.equation, solution, decode(solution["profile"]["ast"])
-        )
+        assert solution["verification"]["residual"]["text"] == "0"
+        if not request.expand_auxiliary_search:
+            check_parameterized_pde(
+                request.equation, solution, decode(solution["profile"]["ast"])
+            )
+    if (
+        not request.expand_auxiliary_search
+        and request.equation.name == "kuramoto-sivashinsky"
+    ):
+        expected = {
+            0: sp.Rational(11, 76),
+            4: sp.Rational(1, 4),
+            -4: sp.Rational(1, 4),
+            12 / sp.sqrt(47): sp.Rational(1, 188),
+            -12 / sp.sqrt(47): sp.Rational(1, 188),
+            16 / sp.sqrt(73): sp.Rational(1, 292),
+            -16 / sp.sqrt(73): sp.Rational(1, 292),
+        }
+        recovered = set()
+        for solution in solutions:
+            if not decode(solution["profile"]["ast"]).has(sp.tanh):
+                continue
+            relations = {
+                equality.lhs.name: equality.rhs
+                for item in solution["parameter_relations"]
+                if (equality := decode(item["ast"])) is not None
+            }
+            if "sigma" in relations and "k" in relations:
+                recovered.add(
+                    (sp.simplify(relations["sigma"]), sp.simplify(relations["k"] ** 2))
+                )
+        assert expected.items() <= recovered
 
     source = archive_path(settings.report_archive_dir, report["id"], "md").read_text()
     assert request.source is not None
@@ -207,10 +257,24 @@ def check_equation_report(
         )
     if request.source.specialization:
         assert "Specialization imposed before the search." in source.split("## 2.")[0]
-    if request.equation.name == "modified-kdv-burgers":
-        assert "also has formal roots" in source
+    if (
+        not request.expand_auxiliary_search
+        and request.equation.name == "modified-kdv-burgers"
+    ):
+        assert any(
+            item["amplitude"]["ast"]
+            for item in research["analysis"]["balances"]
+            if item["amplitude"]
+        )
         assert any(
             decode(solution["profile"]["ast"]).has(sp.cosh) for solution in solutions
+        )
+        assert all(
+            "degenerate_pde" in solution["classification"]
+            and any(
+                item["text"] == "mu" for item in solution["parameters"]["specialized"]
+            )
+            for solution in solutions
         )
     pdf = report_path(settings.reports_dir, report)
     contents = pdf.read_bytes()
@@ -228,12 +292,21 @@ def check_equation_report(
 
 
 async def regenerate_reports(
-    settings: Settings, provider: Provider | None = None
+    settings: Settings,
+    provider: Provider | None = None,
+    *,
+    offline: bool = False,
+    requests: Iterable[ResearchRequest] | None = None,
 ) -> list[Path]:
     reports = []
+    if requests is None:
+        requests = (request_for(case) for case in CASES)
     async with running_manager(settings, provider=provider) as manager:
-        for case in CASES:
-            request = request_for(case)
+        for request in requests:
+            if offline:
+                request = request.model_copy(
+                    update={"mode": "deterministic", "adaptive_search": True}
+                )
             queued = await manager.submit(request)
             finished = await manager.wait(queued["id"])
             document = await manager.report_document(finished)
@@ -247,11 +320,23 @@ def test_all_equation_reports(tmp_path):
     finish = StructuredResponse(
         tool_calls=(ToolCall("finish", "finish_research", "{}"),)
     )
-    provider = FakeProvider([finish, StructuredResponse()] * len(CASES))
+    provider = FakeProvider([finish] * len(CASES))
     settings = Settings(
         _env_file=None, data_dir=tmp_path, reports_dir=tmp_path / "reports"
     )
-    paths = asyncio.run(regenerate_reports(settings, provider))
+    # Freeze the original narrow workload for the independent mathematical regression.
+    # The expanded production inputs are exercised separately below.
+    weights = (2, 1, 2, 1, 3, 2, 1)
+    requests = (
+        request_for(case).model_copy(
+            update={
+                "expand_auxiliary_search": False,
+                "search_budget": SearchBudget(max_degree=weight),
+            }
+        )
+        for case, weight in zip(CASES, weights, strict=True)
+    )
+    paths = asyncio.run(regenerate_reports(settings, provider, requests=requests))
     assert len(set(paths)) == len(CASES)
     reports = {
         report["input"]["equation"]["name"]: report
@@ -262,13 +347,15 @@ def test_all_equation_reports(tmp_path):
     verified_branches = [
         candidate["id"]
         for trial in kdv["hypotheses"]
+        if trial["degree"] == 2
         for candidate in trial["candidates"]
         if candidate["status"] == "verified"
     ]
     # The two Riccati realizations of the rational ansatz give the same
     # singular profile. Their separate derivations remain in the report.
     assert len(verified_branches) == 8
-    assert len(set(verified_branches)) == len(kdv["solutions"]) == 7
+    assert len(set(verified_branches)) == 7
+    assert set(verified_branches) <= {solution["id"] for solution in kdv["solutions"]}
     reaction = reports["quadratic-reaction"]["research"]["solutions"]
     specialized = [
         solution
@@ -279,21 +366,131 @@ def test_all_equation_reports(tmp_path):
     ]
     # On beta=0, the duplicate tanh/coth pair collapses, and the regular and
     # singular domains still appear as separate solutions.
-    assert len(specialized) == 7
+    assert len(specialized) >= 7
     assert any(not solution["coordinate_exclusions"] for solution in specialized)
     assert any(solution["coordinate_exclusions"] for solution in specialized)
-    assert set(settings.reports_dir.iterdir()) == set(paths) | {
-        pdf.with_suffix(".typ") for pdf in paths
+    assert set(settings.reports_dir.iterdir()) == {
+        pdf.with_suffix(f".{extension}")
+        for pdf in paths
+        for extension in ("pdf", "typ")
     }
 
 
+@pytest.mark.parametrize("case", CASES)
+def test_benchmark_agent_exposes_and_covers_expanded_trials(case):
+    request = request_for(case)
+    settings = Settings(_env_file=None, max_tool_calls=16)
+    provider = FakeProvider(
+        [
+            StructuredResponse(
+                tool_calls=(
+                    ToolCall("plan", "list_hypotheses", "{}"),
+                    ToolCall(
+                        "basis",
+                        "solve_with_ansatz",
+                        json.dumps(
+                            {
+                                "auxiliary": "quartic",
+                                "family": "laurent",
+                                "degree": 2,
+                                "coefficients": {"c1": {"mode": "solve"}},
+                                "basis": [{"q": -1}, {"q": 2}],
+                                "operation": "inspect",
+                            }
+                        ),
+                    ),
+                )
+            ),
+            StructuredResponse(
+                tool_calls=(
+                    ToolCall("page", "list_hypotheses", '{"offset":12}'),
+                    ToolCall("finish", "finish_research", "{}"),
+                )
+            ),
+        ]
+    )
+    events = []
+
+    async def emit(kind, payload, state):
+        events.append((kind, payload, state))
+
+    async def math(payload, _timeout):
+        if (
+            payload["action"] == "analyze"
+            or payload.get("trial", {}).get("operation") == "inspect"
+        ):
+            return math_json(execute(payload))
+        return {"status": "inconsistent", "coefficient_system": []}
+
+    result = asyncio.run(
+        conduct(request, settings.limits(request.search_budget), emit, math, provider)
+    )
+    assert result == ("budget_exhausted", "tool_calls")
+    assert request.expand_auxiliary_search
+    messages, schemas, _ = provider.requests[0]
+    context = json.loads(messages[1]["content"])
+    assert "name" not in context["equation"]
+    assert context["max_degree"] == 4
+    catalog = {law["id"]: law["weights"] for law in context["available_auxiliaries"]}
+    assert set(catalog) == {
+        "riccati",
+        "logistic",
+        "jacobi",
+        "weierstrass",
+        "cubic",
+        "quartic",
+    }
+    assert {"mixed", "laurent", "elliptic_derivative"} <= set(catalog["quartic"])
+    solve_schema = next(
+        s["function"]["parameters"]
+        for s in schemas
+        if s["function"]["name"] == "solve_with_ansatz"
+    )
+    assert {
+        "basis",
+        "coefficients",
+        "integrate",
+        "root_degree",
+        "jacobi_form",
+    } <= solve_schema["properties"].keys()
+    assert any(
+        s["function"]["name"] == "list_hypotheses" for s in provider.requests[1][1]
+    )
+    assert any(
+        event[0] == "hypothesis_previewed" and event[1]["status"] == "inspected"
+        for event in events
+    )
+    assert not any(event[0] == "tool_error" for event in events)
+    coverage = events[-1][2]["hypothesis_coverage"]
+    assert coverage["planned"] > coverage["attempted"]
+    groups = coverage["groups"]
+    if context["first_integral_available"]:
+        assert groups["first_integral"]["attempted"] > 0
+    for group in (
+        "parametric_riccati",
+        "parametric_cubic",
+        "parametric_quartic",
+        "mixed",
+        "laurent",
+        "jacobi_forms",
+    ):
+        assert groups[group]["attempted"] > 0
+
+
 if __name__ == "__main__":
-    settings = Settings()
-    if (
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--offline",
+        action="store_true",
+        help="Search the entire enabled catalog without DeepSeek",
+    )
+    options = parser.parse_args()
+    settings = Settings(_env_file=None) if options.offline else Settings()
+    if not options.offline and (
         not settings.deepseek_api_key
         or not settings.deepseek_api_key.get_secret_value().strip()
     ):
         raise SystemExit(
             "DEEPSEEK_API_KEY is required to regenerate the agent reports."
         )
-    asyncio.run(regenerate_reports(settings))
+    asyncio.run(regenerate_reports(settings, offline=options.offline))

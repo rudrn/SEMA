@@ -3,12 +3,15 @@ import logging
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import asdict
+from fractions import Fraction
 from pathlib import Path
 from typing import Literal
 
+from sema.agent.families import collect_families
 from sema.config import Limits, Settings
 from sema.llm.base import Provider
 from sema.llm.deepseek import DeepSeek
+from sema.mathematics.simplest_equations import equivalent_family
 from sema.reporting.files import (
     archive_path,
     read_published_report,
@@ -100,7 +103,8 @@ class RunManager:
 
     async def submit(self, request: ResearchRequest) -> dict:
         limits = self.settings.limits(
-            request.search_budget, exhaustive=request.mode == "agent"
+            request.search_budget,
+            exhaustive=request.mode == "agent" and not request.expand_auxiliary_search,
         )
         payload = request.model_dump(mode="json")
         if request.equation.kind == "pde" and request.equation.traveling_wave is None:
@@ -274,8 +278,118 @@ class RunManager:
             ),
             None,
         )
+        research = row["research"]
+        hypotheses = research.get("hypotheses", [])
+        solutions = research.get("solutions", [])
+        families = collect_families(
+            {hypothesis["id"]: hypothesis for hypothesis in hypotheses},
+            {solution["id"]: solution for solution in solutions},
+        )
+        results = [
+            part
+            for hypothesis in hypotheses
+            for result in [hypothesis.get("result", {})]
+            for part in result.get("components", [result])
+        ]
+        analysis = research.get("analysis", {})
+        skipped = [
+            {
+                "weight": degree,
+                "status": "skipped",
+                "reason": "above_configured_maximum",
+            }
+            for degree in analysis.get("pole_orders", [])
+            if degree > row["limits"]["max_degree"]
+        ]
+        unresolved = sum(part.get("unresolved_branches", 0) for part in results)
+        statuses = [
+            {
+                "id": trial["id"],
+                "auxiliary": trial["auxiliary"],
+                "family": trial.get("family", "polynomial"),
+                "weight": trial["degree"],
+                "status": trial.get("branch_status", trial["status"]),
+                **{
+                    key: trial[key]
+                    for key in ("root_degree", "integrate", "coefficients", "basis")
+                    if key in trial
+                },
+            }
+            for trial in hypotheses
+        ]
+        attempted = {
+            (
+                item["auxiliary"],
+                equivalent_family(item["auxiliary"], item["family"]),
+                item["weight"],
+            )
+            for item in statuses
+        }
+        attempted_keys = {item.get("trial_key") for item in hypotheses}
+        for trial in analysis.get("admissible_hypotheses", []):
+            auxiliary, family, degree = (
+                trial["auxiliary"],
+                trial["family"],
+                trial["weight"],
+            )
+            if (
+                trial["trial_key"] not in attempted_keys
+                if "trial_key" in trial
+                else (
+                    auxiliary,
+                    equivalent_family(auxiliary, family),
+                    degree,
+                )
+                not in attempted
+            ):
+                skipped.append(
+                    {
+                        **trial,
+                        "status": "skipped",
+                        "reason": "execution_ended"
+                        if row["status"] != "completed"
+                        else "reduction_unavailable"
+                        if analysis.get("status") == "reduction_required"
+                        else "outside_selected_strategy",
+                    }
+                )
+        skipped.extend(
+            {
+                "weight": item["pole_order"]["text"],
+                "status": "unsupported",
+                "reason": "no_eligible_power_substitution",
+            }
+            for item in analysis.get("fractional_pole_orders", [])
+            if not any(
+                trial.get("root_degree")
+                and Fraction(trial["weight"], trial["root_degree"])
+                == Fraction(item["pole_order"]["text"])
+                for trial in [*analysis.get("admissible_hypotheses", []), *statuses]
+            )
+        )
         return {
             **row,
+            "execution_status": row["status"],
+            "search_coverage": {
+                "trials": statuses,
+                "excluded_balances": analysis.get("excluded_balances", []),
+                "fractional_pole_orders": analysis.get("fractional_pole_orders", []),
+                **research.get("hypothesis_coverage", {}),
+            },
+            "algebraic_completeness": "unresolved"
+            if unresolved
+            or any(
+                part.get("algebraic_completeness") == "unresolved" for part in results
+            )
+            or any(
+                item["status"] not in {"verified", "inconsistent"} for item in statuses
+            )
+            else "resolved_within_tested_systems"
+            if statuses
+            else "not_evaluated",
+            "unresolved_branches": unresolved,
+            "skipped_hypotheses": skipped,
+            "research": {**research, "solution_families": families},
             "events": events,
             "protocol": report_protocol(events),
             "source": source,

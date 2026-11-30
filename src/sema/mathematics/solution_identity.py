@@ -2,6 +2,8 @@
 
 import sympy as sp
 
+from .conditions import zero_under
+from .equation import Conditions
 from .simplest_equations.elliptic import JacobiSN, JacobiSNPrime
 
 
@@ -96,3 +98,12 @@ def solution_identity(
         ],
         "conditions": sorted(normalized_conditions, key=sp.default_sort_key),
     }
+
+
+def proves_same_profile(left: sp.Expr, right: sp.Expr, conditions: Conditions) -> bool:
+    difference = left - right
+    if sp.count_ops(difference) > 120:
+        return False
+    if difference.has(sp.tanh, sp.coth, sp.sinh, sp.cosh, sp.sin, sp.cos, sp.tan):
+        difference = difference.rewrite(sp.exp)
+    return zero_under(difference, conditions)

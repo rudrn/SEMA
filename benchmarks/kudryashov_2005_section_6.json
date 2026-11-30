@@ -1,0 +1,18 @@
+{
+  "source": {
+    "document": "N. A. Kudryashov, Simplest equation method to look for exact solutions of nonlinear differential equations (2005), section 6",
+    "equation_number": 17,
+    "page": 1229,
+    "specialization": "Use alpha = gamma = epsilon = 1 in (6.17)."
+  },
+  "equation": {
+    "name": "kudryashov-2005-section-6",
+    "kind": "ode",
+    "expression": "y3 + 6*y2/11 + y1 + y**2/2 + y*y1 + 16*y/11 + 5/11 + 1/2 + 2989/29282",
+    "dependent": "y",
+    "independent": ["z"]
+  },
+  "target_solution_types": ["nonconstant"],
+  "expand_auxiliary_search": true,
+  "search_budget": {"max_degree": 2, "tool_seconds": 4}
+}

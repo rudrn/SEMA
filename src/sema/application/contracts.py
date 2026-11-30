@@ -1,8 +1,8 @@
 import keyword
-from typing import Annotated, Literal, Self
+from typing import Annotated, Any, Literal, Self
 
 import sympy as sp
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator
 
 from sema.mathematics.equation import InvalidEquation
 from sema.mathematics.parser import MAX_TEXT, parse_equation, parse_scalars
@@ -20,8 +20,12 @@ RunStatus = Literal[
     "interrupted",
 ]
 ACTIVE = ("pending", "running")
-AuxiliaryId = Literal["logistic", "riccati", "jacobi", "weierstrass"]
-AnsatzFamily = Literal["polynomial", "log_derivative"]
+AuxiliaryId = Literal[
+    "logistic", "riccati", "jacobi", "weierstrass", "cubic", "quartic"
+]
+AnsatzFamily = Literal[
+    "polynomial", "log_derivative", "laurent", "mixed", "elliptic_derivative"
+]
 
 
 class DTO(BaseModel):
@@ -43,6 +47,7 @@ class EquationSpec(DTO):
     assumptions: list[Formula] = Field(default_factory=list, max_length=8)
     solve_for: list[Name] = Field(default_factory=list, max_length=4)
     traveling_wave: TravelingWave | None = None
+    first_integral: bool = False
 
     @model_validator(mode="after")
     def validate_equation(self) -> Self:
@@ -86,18 +91,19 @@ class SearchBudget(DTO):
 
 
 class RiccatiParameters(DTO):
-    a: Scalar = -1
-    b: Scalar = 0
-    c: Scalar = 1
+    a: Scalar = Field(-1, validation_alias=AliasChoices("a", "r2"))
+    b: Scalar = Field(0, validation_alias=AliasChoices("b", "r1"))
+    c: Scalar = Field(1, validation_alias=AliasChoices("c", "r0"))
 
 
 class JacobiParameters(DTO):
     m: Scalar | None = None
     quartic: list[Scalar] | None = Field(default=None, min_length=5, max_length=5)
+    form: Literal["sn", "cn", "dn"] = "sn"
 
     @model_validator(mode="after")
     def validate_parameters(self) -> Self:
-        if self.m is not None and self.quartic is not None:
+        if self.quartic is not None and (self.m is not None or self.form != "sn"):
             raise ValueError("provide either m or quartic")
         return self
 
@@ -107,18 +113,38 @@ class WeierstrassParameters(DTO):
     g3: Scalar = 0
 
 
+class CubicParameters(DTO):
+    c0: Scalar = 0
+    c1: Scalar = -4
+    c2: Scalar = 0
+    c3: Scalar = 4
+
+
+class QuarticParameters(DTO):
+    c0: Scalar = 1
+    c1: Scalar = 0
+    c2: Scalar = "-3/2"
+    c3: Scalar = 0
+    c4: Scalar = "1/2"
+
+
 class AuxiliaryParameters(DTO):
     riccati: RiccatiParameters | None = None
     jacobi: JacobiParameters | None = None
     weierstrass: WeierstrassParameters | None = None
+    cubic: CubicParameters | None = None
+    quartic: QuarticParameters | None = None
 
     def scalars(self) -> dict[str, dict[str, str]]:
         config = self.model_dump(exclude_none=True)
         jacobi = config.get("jacobi", {})
+        form = jacobi.pop("form", "sn")
         if "quartic" in jacobi:
             config["jacobi"] = {
                 f"p{i}": value for i, value in enumerate(jacobi["quartic"])
             }
+        elif form != "sn":
+            config["jacobi"] = {f"{form}_modulus": jacobi.get("m", "1/2")}
         return {
             name: {key: str(value) for key, value in parameters.items()}
             for name, parameters in config.items()
@@ -137,6 +163,10 @@ class ResearchRequest(DTO):
     schema_version: Literal[1] = 1
     equation: EquationSpec
     mode: Literal["deterministic", "agent"] = "deterministic"
+    report_verbosity: Literal["summary", "standard", "detailed"] = "standard"
+    editorial_review: bool = False
+    adaptive_search: bool = False
+    expand_auxiliary_search: bool = False
     search_budget: SearchBudget = Field(default_factory=SearchBudget)
     target_solution_types: list[Literal["nonconstant", "constant"]] = Field(
         default_factory=lambda: ["nonconstant", "constant"], min_length=1, max_length=2
@@ -147,7 +177,7 @@ class ResearchRequest(DTO):
             ["logistic", "jacobi"] if data["mode"] == "agent" else ["logistic"]
         ),
         min_length=1,
-        max_length=4,
+        max_length=6,
     )
     ansatz_families: list[AnsatzFamily] = Field(
         default_factory=lambda data: (
@@ -156,11 +186,22 @@ class ResearchRequest(DTO):
             else ["polynomial"]
         ),
         min_length=1,
-        max_length=2,
+        max_length=5,
     )
     auxiliary_parameters: AuxiliaryParameters = Field(
         default_factory=AuxiliaryParameters
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def default_agent_expansion(cls, data: Any) -> Any:
+        if (
+            isinstance(data, dict)
+            and data.get("mode") == "agent"
+            and "auxiliary_equations" not in data
+        ):
+            return {"expand_auxiliary_search": True, **data}
+        return data
 
     @model_validator(mode="after")
     def validate_catalog(self) -> Self:
@@ -172,7 +213,10 @@ class ResearchRequest(DTO):
             name: sp.Symbol(name, real=True) for name in self.equation.parameters
         }
         for name, scalars in self.auxiliary_parameters.scalars().items():
-            if name not in self.auxiliary_equations:
+            if (
+                name not in self.auxiliary_equations
+                and not self.expand_auxiliary_search
+            ):
                 raise ValueError(
                     "auxiliary parameters require an enabled simplest equation"
                 )

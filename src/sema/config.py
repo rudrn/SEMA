@@ -35,13 +35,13 @@ class Settings(BaseSettings):
     def limits(self, request: SearchBudget, *, exhaustive: bool = False) -> "Limits":
         if exhaustive:
             return Limits(
-                None,
+                request.run_seconds,
                 min(
                     request.tool_seconds or self.max_tool_seconds, self.max_tool_seconds
                 ),
-                None,
-                None,
-                None,
+                request.agent_steps,
+                request.tool_calls,
+                request.tokens,
                 min(request.max_degree or 8, 8),
             )
         return Limits(

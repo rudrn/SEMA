@@ -86,7 +86,12 @@ def test_deterministic_worker_and_report():
 
 def test_fake_harness_deduplicates_recovers_and_uses_only_proofs():
     request = ResearchRequest.model_validate(
-        {**json.loads(FISHER.read_bytes()), "mode": "agent"}
+        {
+            **json.loads(FISHER.read_bytes()),
+            "mode": "agent",
+            "editorial_review": True,
+            "expand_auxiliary_search": False,
+        }
     )
     provider = FakeProvider(
         [
@@ -186,8 +191,8 @@ def test_fake_harness_deduplicates_recovers_and_uses_only_proofs():
     assert writer_tools == []
     assert "incorrect claim" not in writer_messages[1]["content"]
     draft = writer_messages[1]["content"]
-    assert "## 1. Original equation" in draft
-    assert "## 5. Verified particular solutions" in draft
+    assert "## 1. Problem statement" in draft
+    assert "## 5. Exact solutions" in draft
     assert r"\mathcal{R} \equiv 0" in draft
     assert draft.count("**Nonconstant particular solution") == 1
     assert draft.count("**Constant particular solution") == 2
@@ -237,7 +242,8 @@ def test_agent_reports_coverage_shortfall_for_equivalent_logistic_trials():
     )
     assert result == ("completed", "hypothesis_coverage_limited")
     research = events[-1][2]
-    assert len(research["hypotheses"]) == 2
+    assert len(research["hypotheses"]) == 1
+    assert any(event[0] == "hypothesis_duplicate" for event in events)
     assert research["hypothesis_coverage"] == {
         "required": 2,
         "evaluated": 1,
@@ -251,6 +257,7 @@ def test_agent_budget_and_missing_configuration():
             **json.loads(FISHER.read_bytes()),
             "mode": "agent",
             "search_budget": {"tokens": 1},
+            "expand_auxiliary_search": False,
         }
     )
     provider = FakeProvider([])
@@ -369,6 +376,7 @@ def test_agent_can_select_a_symbolic_reduction_for_a_pde_without_input_phase():
         {
             **json.loads(Path("benchmarks/fisher.json").read_bytes()),
             "mode": "agent",
+            "expand_auxiliary_search": False,
         }
     )
     assert request.equation.traveling_wave is None

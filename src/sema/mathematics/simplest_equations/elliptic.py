@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import sympy as sp
 from sympy.printing.latex import LatexPrinter
@@ -35,6 +35,38 @@ class JacobiSNPrime(sp.Function):
     def _latex(self, printer: LatexPrinter, exp: str | None = None) -> str:
         s, m = map(printer.doprint, self.args)
         return _with_power(rf"\operatorname{{sn}}'\left({s}\mid {m}\right)", exp)
+
+
+class JacobiNormal(sp.Function):
+    nargs = 3
+
+    def fdiff(self, argindex: int = 1) -> sp.Expr:
+        if argindex == 1:
+            return JacobiNormalPrime(*self.args)
+        return super().fdiff(argindex)
+
+    def _formula(self, printer: LatexPrinter, velocity: bool) -> str:
+        s, m = map(printer.doprint, self.args[:2])
+        name = "cn" if self.args[2] == 0 else "dn"
+        prime = "'" if velocity else ""
+        return rf"\operatorname{{{name}}}{prime}\left({s}\mid {m}\right)"
+
+    def _latex(self, printer: LatexPrinter, exp: str | None = None) -> str:
+        return _with_power(self._formula(printer, False), exp)
+
+
+class JacobiNormalPrime(JacobiNormal):
+    def fdiff(self, argindex: int = 1) -> sp.Expr:
+        if argindex == 1:
+            q = JacobiNormal(*self.args)
+            m, form = self.args[1:]
+            return (
+                (2 * m - 1) * q - 2 * m * q**3 if form == 0 else (2 - m) * q - 2 * q**3
+            )
+        return sp.Function.fdiff(self, argindex)
+
+    def _latex(self, printer: LatexPrinter, exp: str | None = None) -> str:
+        return _with_power(self._formula(printer, True), exp)
 
 
 class WeierstrassP(sp.Function):
@@ -105,9 +137,43 @@ def polynomial_square(polynomial: sp.Expr) -> sp.Expr | None:
     return None
 
 
+def _quadratic_profiles(polynomial: sp.Poly, phase: sp.Expr) -> tuple[Profile, ...]:
+    c, b, a = (polynomial.nth(i) for i in range(3))
+    if a.is_zero is True:
+        if b.is_zero is False:
+            return (Profile(b * phase**2 / 4 - c / b),)
+        if b.is_zero is True and c.is_positive is True:
+            return tuple(Profile(sign * sp.sqrt(c) * phase) for sign in (1, -1))
+        return ()
+    if a.is_zero is not False:
+        return ()
+    center = -b / (2 * a)
+    offset = c - b**2 / (4 * a)
+    if a.is_positive is True:
+        rate = sp.sqrt(a)
+        if offset.is_positive is True:
+            term = sp.sqrt(offset / a) * sp.sinh(rate * phase)
+        elif offset.is_negative is True:
+            term = sp.sqrt(-offset / a) * sp.cosh(rate * phase)
+        elif offset.is_zero is True:
+            return tuple(
+                Profile(center + sign * sp.exp(direction * rate * phase))
+                for sign in (1, -1)
+                for direction in (1, -1)
+            )
+        else:
+            return ()
+        return (Profile(center + term), Profile(center - term))
+    if a.is_negative is True and offset.is_positive is True:
+        term = sp.sqrt(-offset / a) * sp.cos(sp.sqrt(-a) * phase)
+        return (Profile(center + term),)
+    return ()
+
+
 @dataclass(frozen=True)
 class Jacobi(AuxiliaryEquation):
     modulus: sp.Expr | None = None
+    form: str = "sn"
 
     def realizations(
         self,
@@ -124,6 +190,66 @@ class Jacobi(AuxiliaryEquation):
                 return tuple(
                     Profile(sign / sp.cosh(s), interval="sech") for sign in (1, -1)
                 )
+            c0, c1, c2, c3 = (polynomial.nth(i) for i in range(4))
+            explicit = ()
+            if (
+                self.id in {"cubic", "quartic"}
+                and self.velocity is None
+                and polynomial.degree() <= 2
+            ):
+                explicit = _quadratic_profiles(polynomial, s)
+            if self.id == "cubic" and c3.is_zero is not True:
+                # W = c3*Q/4 + c2/12 preserves the independent variable.
+                g2 = c2**2 / 12 - c1 * c3 / 4
+                g3 = -(c2**3) / 216 + c1 * c2 * c3 / 48 - c0 * c3**2 / 16
+                if sp.count_ops(g2) + sp.count_ops(g3) <= 36:
+                    law = Weierstrass("weierstrass", 2, 4 * Q**3 - g2 * Q - g3, 3)
+                    explicit = tuple(
+                        Profile(
+                            (4 * profile.q - c2 / 3) / c3,
+                            (sp.Ne(c3, 0), *profile.conditions),
+                            profile.exclusions,
+                            profile.interval,
+                        )
+                        for profile in law.realizations(phase, shift, {})
+                    )
+                    if c3.is_zero is False:
+                        return explicit
+            quartic_profiles = ()
+            if (
+                self.id == "quartic"
+                and polynomial.degree() == 4
+                and not polynomial.free_symbols - {Q}
+            ):
+                # A real root lowers the degree without changing the phase.
+                try:
+                    roots = polynomial.ground_roots()
+                except NotImplementedError:
+                    roots = {}
+                root = next(
+                    (r for r in sorted(roots, key=roots.__getitem__) if r.is_real),
+                    None,
+                )
+                if root is not None:
+                    rhs = sum(
+                        polynomial.diff((Q, j)).eval(root)
+                        / sp.factorial(j)
+                        * Q ** (4 - j)
+                        for j in range(1, 5)
+                    )
+                    law = Jacobi("cubic", 2, rhs, 3)
+                    quartic_profiles = tuple(
+                        Profile(
+                            root + 1 / profile.q,
+                            profile.conditions,
+                            (*profile.exclusions, profile.q),
+                            profile.interval,
+                        )
+                        for profile in law.realizations(
+                            phase, shift, {}, occupied_names=occupied_names
+                        )
+                        if profile.implicit_polynomial is None
+                    )
             occupied = occupied_names | {
                 symbol.name
                 for symbol in phase.free_symbols
@@ -143,19 +269,49 @@ class Jacobi(AuxiliaryEquation):
                 )
             else:
                 speeds = (sp.sqrt(radicand), -sp.sqrt(radicand))
-            return tuple(
-                Profile(
-                    QuarticQ(s, *(polynomial.nth(i) for i in range(5)), q0, speed),
-                    (sp.Gt(radicand, 0),),
-                    (),
-                    "quartic",
-                    polynomial.as_expr(),
-                    q0,
-                    speed,
+            return (
+                explicit
+                + quartic_profiles
+                + tuple(
+                    Profile(
+                        QuarticQ(s, *(polynomial.nth(i) for i in range(5)), q0, speed),
+                        (sp.Gt(radicand, 0), *((sp.Eq(c3, 0),) if explicit else ())),
+                        (),
+                        "quartic",
+                        polynomial.as_expr(),
+                        q0,
+                        speed,
+                    )
+                    for speed in speeds
                 )
-                for speed in speeds
             )
         m = self.modulus.subs(values, simultaneous=True)
+        if self.form != "sn":
+            profiles = []
+            if m.is_zero is not False and self.form == "cn":
+                profiles.append(Profile(sp.cos(s), (sp.Eq(m, 0),)))
+            if (m - 1).is_zero is not False:
+                profiles.append(Profile(1 / sp.cosh(s), (sp.Eq(m, 1),)))
+            if m.is_positive is not False and (1 - m).is_positive is not False:
+                form = sp.S.Zero if self.form == "cn" else sp.S.One
+                profiles.append(
+                    Profile(JacobiNormal(s, m, form), (sp.Gt(m, 0), sp.Lt(m, 1)))
+                )
+            if m.is_negative is not False or (m - 1).is_positive is not False:
+                local = Jacobi(self.id, self.pole_order, self.rhs, self.velocity_weight)
+                profiles.extend(
+                    replace(
+                        profile,
+                        conditions=(
+                            *profile.conditions,
+                            sp.Or(sp.Lt(m, 0), sp.Gt(m, 1)),
+                        ),
+                    )
+                    for profile in local.realizations(
+                        phase, shift, values, occupied_names=occupied_names
+                    )
+                )
+            return tuple(profiles)
         profiles = []
         if m.is_zero is not False:
             profiles.append(Profile(sp.sin(s), (sp.Eq(m, 0),)))

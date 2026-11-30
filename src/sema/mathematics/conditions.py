@@ -5,6 +5,56 @@ import sympy as sp
 from .equation import Conditions, conditions_unique, specialize
 
 
+def normalize_constraints(conditions: Conditions) -> Conditions:
+    """Normalize guarded nonzero conditions and propagate explicit equalities."""
+    fixed = {
+        item.lhs: item.rhs
+        for item in conditions
+        if isinstance(item, sp.Equality) and item.lhs.is_Symbol and item.rhs.is_number
+    }
+    signs = {
+        item.lhs: sp.Dummy(
+            real=True,
+            **({"positive": True} if item.rel_op == ">" else {"negative": True}),
+        )
+        for item in conditions
+        if isinstance(item, (sp.StrictGreaterThan, sp.StrictLessThan))
+        and item.lhs.is_Symbol
+        and item.rhs == 0
+    }
+
+    def normalize(item: sp.Basic) -> sp.Basic:
+        if item.func in (sp.And, sp.Or):
+            return item.func(*(normalize(arg) for arg in item.args))
+        if not isinstance(item, sp.Unequality):
+            return item
+        expression = item.lhs - item.rhs
+        numerator, denominator = expression.as_numer_denom()
+        if denominator != 1:
+            return item
+        _, base = numerator.as_coeff_Mul()
+        while base.is_Pow and base.exp.is_Integer and base.exp.is_positive:
+            base = base.base
+        probe = base.xreplace(signs)
+        if probe.is_zero is False:
+            return sp.S.true
+        if base.is_zero is True:
+            return sp.S.false
+        return sp.Ne(base, 0).canonical
+
+    guards = tuple(
+        guard
+        for item in conditions
+        if item.is_Relational
+        for expression in (item.lhs, item.rhs)
+        for guard in denominators(expression)
+    )
+    return conditions_unique(
+        tuple(sp.Eq(symbol, value) for symbol, value in fixed.items()),
+        tuple(normalize(item.xreplace(fixed)) for item in (*guards, *conditions)),
+    )
+
+
 def denominators(expression: sp.Expr) -> Conditions:
     return conditions_unique(
         tuple(
@@ -87,6 +137,22 @@ def real_witness(conditions: Conditions) -> dict[sp.Symbol, sp.Expr] | None:
         left, right = real_witness(tuple(related)), real_witness(tuple(remaining))
         return left | right if left is not None and right is not None else None
     symbols = sorted(names, key=sp.default_sort_key)
+    small = (
+        sp.S.Zero,
+        sp.S.One,
+        sp.S.NegativeOne,
+        sp.Rational(1, 2),
+        sp.Integer(2),
+        sp.Integer(-2),
+    )
+    # A valid exact sample is sufficient for existence. Try it before asking
+    # SymPy for symbolic boundaries, especially for radical IVP conditions.
+    for points in islice(product(small, repeat=len(symbols)), 96):
+        values = dict(zip(symbols, points, strict=True))
+        if all(
+            _is_witness_value(symbol, value) for symbol, value in values.items()
+        ) and not specialize(conditions, values):
+            return values
     equalities = [
         item.lhs - item.rhs for item in conditions if isinstance(item, sp.Equality)
     ]
@@ -98,14 +164,7 @@ def real_witness(conditions: Conditions) -> dict[sp.Symbol, sp.Expr] | None:
         free = [symbol for symbol in symbols if symbol not in root]
         choices = []
         for symbol in free:
-            values = [
-                sp.S.Zero,
-                sp.S.One,
-                sp.S.NegativeOne,
-                sp.Rational(1, 2),
-                sp.Integer(2),
-                sp.Integer(-2),
-            ]
+            values = list(small)
             for item in conditions:
                 if item.is_Relational and item.free_symbols == {symbol}:
                     try:
@@ -139,6 +198,16 @@ def zero_under(expression: sp.Expr, conditions: Conditions) -> bool:
     numerator = sp.factor(sp.cancel(expression).as_numer_denom()[0])
     if numerator == 0:
         return True
+    if numerator.has(sp.CRootOf):
+        try:
+            symbols = sorted(numerator.free_symbols, key=sp.default_sort_key)
+            if symbols:
+                if sp.Poly(numerator, *symbols, extension=True).is_zero:
+                    return True
+            elif not any(sp.to_number_field(numerator).coeffs()):
+                return True
+        except (sp.PolynomialError, ValueError, NotImplementedError):
+            pass
     equalities = [
         sp.cancel(item.lhs - item.rhs).as_numer_denom()[0]
         for item in conditions

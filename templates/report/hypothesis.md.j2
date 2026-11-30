@@ -16,29 +16,35 @@ Computation result **{{ statuses.get(result.get('status', hypothesis.status), re
 {% endif %}
 {% else %}
 {% if degree and result.get('defining_relation') %}
+{% if hypothesis.get('root_degree') %}
+Here $R=Q_{\mathrm{aux}}^{1/{{ hypothesis.root_degree }}}>0$ and $V=Q_{\mathrm{aux}}'$. The displayed coefficient system uses $Q$ for $R$. The phase derivative acts by $D R=V/({{ hypothesis.root_degree }}R^{ {{- hypothesis.root_degree - 1 -}} })$ and, on squared laws, $D V=P'(R^{ {{- hypothesis.root_degree -}} })/2$ for the original auxiliary polynomial $P$.
+{% else %}
 Write $V=Q'$. The auxiliary relation is
+{% endif %}
 
 $${{ result.defining_relation.latex }}$$
 
 {% if result.get('auxiliary_conditions') %}
 Conditions for this auxiliary component {{ conditions(result.auxiliary_conditions) }}.
 {% endif %}
-{% if hypothesis.auxiliary == 'logistic' %}
+{% if hypothesis.auxiliary == 'logistic' and not hypothesis.get('root_degree') %}
 On the real branch $0<Q<1$, separate variables in $Q'=Q(Q-1)$. Integrating gives
 
-$$\int \frac{dQ}{Q(Q-1)}=\log\frac{1-Q}{Q}=\xi-{{ evidence.get('shift_latex', 'c') }}.$$
+$$\int \frac{dQ}{Q(Q-1)}=\log\frac{1-Q}{Q}=\xi.$$
 
-The integration constant is written as $-{{ evidence.get('shift_latex', 'c') }}$. Exponentiating and solving for $Q$ gives
+The phase definition includes the integration constant. Exponentiating and solving for $Q$ gives
 
-$$Q(\xi)=\frac{1}{1+\exp(\xi-{{ evidence.get('shift_latex', 'c') }})}.$$
+$$Q(\xi)=\frac{1}{1+\exp(\xi)}.$$
 {% endif %}
-{% if result.get('velocity_derivative') is not none %}
+{% if hypothesis.get('root_degree') %}
+Use the transformed derivative above and the displayed algebraic relation.
+{% elif result.get('velocity_derivative') is not none %}
 The phase derivative is $D=V\,\partial_Q+\tfrac12 P'(Q)\,\partial_V$, where $V^2=P(Q)$. Reduce each power of $V^2$ using the displayed relation.
 {% else %}
 The phase derivative is $D=V\,d/dQ$ with $V$ given by the displayed relation.
 {% endif %}
 {% elif degree %}
-Use the logistic function $Q(\xi)=1/(1+\exp(\xi-{{ evidence.get('shift_latex', 'c') }}))$ with $Q'=Q^2-Q$.
+Use the logistic function $Q(\xi)=1/(1+\exp(\xi))$ with $Q'=Q^2-Q$.
 {% endif %}
 
 $$F({{ 'Q,V' if result.get('velocity_derivative') is not none else 'Q' }}) = {{ result.ansatz.latex }}$$
@@ -57,7 +63,7 @@ The basis is formed from powers of $Q'/Q$. Clear its denominator only on interva
 {% if result.get('leading_condition') %}
 Condition for exact ansatz order ${{ result.leading_condition.latex }}$.
 
-{% elif degree %}
+{% elif degree and hypothesis.get('exact_weight', true) %}
 Exact degree requires $a_{ {{- degree -}} }\ne 0$.
 
 {% endif %}
@@ -108,7 +114,7 @@ The coefficient of ${{ obstruction.monomial.latex if obstruction.get('monomial')
 {% if same %}
 The coefficient equations and elimination give the same polynomial as branch {{ same }} above.
 {% else %}
-{% for step in solution.get('elimination_steps', []) %}
+{% for step in solution.get('elimination_steps', []) if verbosity == 'detailed' or step.kind in ('factor', 'linear', 'zero_pivot', 'nonlinear') %}
 {{ loop.index }}. {{ algebra_actions.get(step.kind, step.kind) }}{% if step.equation is not none %} in the equation ${{ step.equation.latex }}=0${% endif %}. This gives {{ conditions(step.relations) }}.
 {% endfor %}
 {% if solution.get('elimination_steps') %}
@@ -131,10 +137,10 @@ $$F({{ 'Q,V' if result.get('velocity_derivative') is not none else 'Q' }})={{ so
 {% endif %}
 {% if solution.verification.status == 'verified' %}
 {% if solution.get('auxiliary_profile') %}
-Restoring the phase in $Q$ gives ${{ solution.auxiliary_profile.latex }}$.
+The auxiliary realization is ${{ (solution.get('phase_auxiliary_profile') or solution.auxiliary_profile).latex }}$.
 
 {% endif %}
-$${{ profile_name }}={{ solution.profile.latex }}$$
+$$ {{ profile_name }} = {{ (solution.get('phase_profile') or solution.profile).latex }} $$
 {% endif %}
 
 {% include 'report/conditions.md.j2' %}
@@ -143,7 +149,11 @@ $${{ profile_name }}={{ solution.profile.latex }}$$
 {% if proof_branch %}
 The original-equation substitution and coefficient cancellations coincide with branch {{ proof_branch }} above; they apply on this realization's stated domain.
 {% else %}
+{% if verbosity == 'detailed' %}
 {% include 'report/verification.md.j2' %}
+{% else %}
+Symbolic verification in the original equation gives a zero residual under the stated conditions.
+{% endif %}
 {% endif %}
 {% endif %}
 {% endfor %}

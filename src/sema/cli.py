@@ -38,6 +38,7 @@ def main(argv: list[str] | None = None) -> int:
         default="markdown",
         help="stdout format. The typst and pdf options print the generated file path",
     )
+    parser.add_argument("--verbosity", choices=("summary", "standard", "detailed"))
     options = parser.parse_args(argv)
     try:
         with options.request.open("rb") as source:
@@ -47,6 +48,8 @@ def main(argv: list[str] | None = None) -> int:
         payload = json.loads(content)
         if options.mode is not None and isinstance(payload, dict):
             payload["mode"] = options.mode
+        if options.verbosity is not None and isinstance(payload, dict):
+            payload["report_verbosity"] = options.verbosity
         request = ResearchRequest.model_validate(payload)
         settings = Settings()
         result = asyncio.run(run(request, settings))

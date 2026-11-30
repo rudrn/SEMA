@@ -3,10 +3,18 @@ from dataclasses import replace
 import sympy as sp
 
 from .algebraic_solver import Branch, solve
+from .conditions import denominators, normalize_constraints
 from .equation import Conditions, Equation, conditions_unique
-from .reduction import bounded, reduce
+from .reduction import bounded, first_integral, reduce
 from .simplest_equations import AuxiliaryEquation, Q, V
 from .simplest_equations.base import Profile
+from .simplest_equations.elliptic import (
+    JacobiNormal,
+    JacobiSN,
+    WeierstrassP,
+    WeierstrassPPrime,
+)
+from .simplest_equations.root import RootAuxiliary
 from .solution_identity import solution_identity
 from .verification import verify
 
@@ -50,13 +58,19 @@ def _candidate(
     phase_probe: sp.Symbol,
     nonconstant: bool,
     requires_q: bool,
+    auxiliary_parameter_names: frozenset[str],
 ) -> dict:
     realization_conditions = realization.conditions
     if (
         realization.initial_value is not None
         and realization.initial_velocity is not None
     ):
-        initial = {Q: realization.initial_value, V: realization.initial_velocity}
+        initial = {
+            Q: realization.proof_initial_value
+            if realization.proof_initial_value is not None
+            else realization.initial_value,
+            V: realization.initial_velocity,
+        }
         at_initial_phase = auxiliary.derivative(polynomial).xreplace(initial)
         realization_conditions = conditions_unique(
             realization_conditions, (sp.Ne(at_initial_phase, 0),)
@@ -75,7 +89,7 @@ def _candidate(
     )
     realized = {Q: realization.q}
     if polynomial.has(V):
-        realized[V] = realization.q.diff(phase_probe)
+        realized[V] = auxiliary.realized_velocity(realization.q, phase_probe)
     profile = polynomial.xreplace(realized)
     exclusions = realization.exclusions
     if requires_q:
@@ -86,6 +100,52 @@ def _candidate(
         {"kind": step.kind, "equation": step.equation, "relations": step.relations}
         for step in branch.steps
     ]
+    parameter_relations = [
+        sp.Eq(parameter, values[parameter], evaluate=False)
+        for parameter in equation.parameters.values()
+        if parameter in values
+    ]
+    fixed_parameters = {
+        item.lhs: item.rhs
+        for item in equation.conditions
+        if isinstance(item, sp.Equality) and item.lhs.is_Symbol and item.rhs.is_number
+    }
+    specialized_parameters = {
+        item.lhs
+        for item in (*parameter_relations, *verification.conditions)
+        if isinstance(item, sp.Equality)
+        and item.lhs in equation.expression.free_symbols
+        and item.rhs == 0
+    }
+    normalized = normalize_constraints(verification.conditions)
+    interval = realization.interval
+    elliptic_poles = profile.atoms(WeierstrassP)
+    has_elliptic_pole = (
+        len(elliptic_poles) == 1
+        and not profile.has(WeierstrassPPrime)
+        and profile.is_polynomial(*elliptic_poles)
+    )
+    classifications = [
+        "degenerate_pde"
+        if specialized_parameters
+        else "restricted_parameter_family"
+        if parameter_relations
+        or any(isinstance(item, sp.Equality) for item in normalized)
+        else "generic_parameter_family",
+        "constant"
+        if not nonconstant
+        else "singular"
+        if exclusions or has_elliptic_pole
+        else "local"
+        if interval in {"quartic", "weierstrass"}
+        else "smooth",
+    ]
+    if (
+        realization.q.has(sp.sin, sp.cos, sp.tan, JacobiSN, JacobiNormal, WeierstrassP)
+        or getattr(auxiliary, "modulus", None) is not None
+        and not realization.q.has(sp.tanh, sp.coth)
+    ):
+        classifications.append("periodic")
     result = {
         "type": "nonconstant" if nonconstant else "constant",
         "polynomial": polynomial,
@@ -100,11 +160,20 @@ def _candidate(
         "free_coefficients": [item for item in coefficients if item not in values],
         "elimination_steps": steps,
         "omitted_eliminations": len(branch.steps) - len(steps),
-        "parameter_relations": [
-            sp.Eq(parameter, values[parameter], evaluate=False)
-            for parameter in equation.parameters.values()
-            if parameter in values
-        ],
+        "parameter_relations": parameter_relations,
+        "parameters": {
+            "fixed": sorted(fixed_parameters, key=sp.default_sort_key),
+            "solved": [item.lhs for item in parameter_relations],
+            "free": [
+                parameter
+                for parameter in equation.parameters.values()
+                if parameter not in values
+                and parameter not in fixed_parameters
+                and parameter not in specialized_parameters
+            ],
+            "specialized": sorted(specialized_parameters, key=sp.default_sort_key),
+        },
+        "classification": classifications,
         "domain": "real coordinates and real parameters satisfying the listed conditions",
         "coordinate_exclusions": exclusions,
         "interval": realization.interval,
@@ -112,6 +181,7 @@ def _candidate(
             "polynomial": realization.implicit_polynomial,
             "initial_value": realization.initial_value,
             "initial_velocity": realization.initial_velocity,
+            "positive_branch": isinstance(auxiliary, RootAuxiliary),
         }
         if realization.implicit_polynomial is not None
         else None,
@@ -119,6 +189,7 @@ def _candidate(
             "status": verification.status,
             "residual": verification.residual,
             "substituted_residual": verification.substituted_residual,
+            "original_residual": verification.original_residual,
             "reduced_residual": verification.reduced_residual,
             "witness": verification.witness,
             "omitted_substitutions": verification.omitted_substitutions,
@@ -139,10 +210,25 @@ def _candidate(
                 c.canonical if isinstance(c, sp.Unequality) else c
                 for c in verification.conditions
             ),
+            "normalized_conditions": normalized,
+            "original_equation": equation.expression,
+            "parameter_substitutions": parameter_relations,
+            "auxiliary_relation": auxiliary.relation,
             "method": auxiliary.id + "_chain_rule",
             "reason": verification.reason,
         },
     }
+    if auxiliary_parameter_names:
+        result["auxiliary_parameter_relations"] = [
+            item
+            for item in parameter_relations
+            if item.lhs.name in auxiliary_parameter_names
+        ]
+        result["parameter_relations"] = [
+            item
+            for item in parameter_relations
+            if item.lhs.name not in auxiliary_parameter_names
+        ]
     return result
 
 
@@ -153,9 +239,39 @@ def solve_ansatz(
     solve_for: list[str],
     family: str = "polynomial",
     auxiliary_conditions: Conditions = (),
+    integrate_profile: bool = False,
+    *,
+    elements: tuple[tuple[int, int, int], ...] = (),
+    exact_weight: bool = True,
+    operation: str = "solve",
+    elimination: str = "default",
+    auxiliary_parameter_names: frozenset[str] = frozenset(),
+    require_integral: bool = False,
 ) -> dict:
-    basis = auxiliary.basis(degree, family)
-    if basis[-1][1] != degree:
+    raw_basis = (
+        auxiliary.custom_basis(elements)
+        if elements
+        else auxiliary.basis(degree, family)
+    )
+    if any(weight > degree for _, weight in raw_basis):
+        return {
+            "status": "unsupported",
+            "reason": "basis exceeds requested pole weight",
+        }
+    requires_q = any(term.as_numer_denom()[1].has(Q) for term, _ in raw_basis)
+    requires_q |= any(power < 0 or log for power, _, log in elements)
+    # Preserve the original domain of the legacy logarithmic and Laurent families.
+    requires_q |= (
+        not elements
+        and family in {"log_derivative", "laurent", "mixed"}
+        and bool(degree)
+    )
+    basis = (
+        auxiliary.independent_basis(raw_basis)
+        if elements or family == "mixed"
+        else raw_basis
+    )
+    if not basis or (exact_weight and basis[-1][1] != degree):
         return {
             "status": "unsupported",
             "reason": "no basis monomial at this pole weight",
@@ -171,9 +287,51 @@ def solve_ansatz(
         if weight == degree
     )
     leading_condition = (
-        sp.Or(*(sp.Ne(value, 0) for value in leading)) if degree else None
+        sp.Or(*(sp.Ne(value, 0) for value in leading))
+        if degree and exact_weight
+        else None
     )
+    evidence = {
+        "auxiliary": auxiliary.id,
+        "auxiliary_relation": auxiliary.rhs,
+        "defining_relation": auxiliary.relation,
+        "auxiliary_conditions": conditions_unique(
+            auxiliary_conditions, auxiliary.conditions
+        ),
+        "velocity_derivative": auxiliary.velocity_derivative
+        if len(auxiliary.variables) == 2
+        else None,
+        "degree": degree,
+        "family": family,
+        "basis": [
+            {"monomial": monomial, "weight": weight} for monomial, weight in basis
+        ],
+        "ansatz": ansatz,
+        "leading_condition": leading_condition,
+        "requires_nonzero_q": requires_q,
+    }
+    if operation == "inspect":
+        return {"status": "inspected", **evidence}
     residual, jets = reduce(equation)
+    integral = first_integral(residual, jets) if integrate_profile and degree else None
+    if integral is None and require_integral:
+        return {
+            "status": "unsupported",
+            "reason": "no polynomial first integral established",
+            **evidence,
+        }
+    integration = None
+    if integral is not None:
+        name = "Cint"
+        while name in equation.parameters or name in {
+            symbol.name for symbol in equation.coordinates
+        }:
+            name += "_i"
+        constant = sp.Symbol(name, real=True)
+        residual = integral - constant
+        integration = {"constant": constant, "equation": residual}
+        equation = replace(equation, parameters={**equation.parameters, name: constant})
+        solve_for = [*solve_for, name]
     derivatives = [auxiliary.normal_form(ansatz)]
     for _ in jets[1:]:
         derivatives.append(auxiliary.derivative(derivatives[-1]))
@@ -182,29 +340,43 @@ def solve_ansatz(
     bounded(substituted)
     terms = auxiliary.coefficient_terms(substituted)
     conditions = conditions_unique(
-        equation.conditions, auxiliary_conditions, auxiliary.conditions
+        equation.conditions,
+        auxiliary_conditions,
+        auxiliary.conditions,
+        tuple(guard for guard in denominators(substituted) if not guard.has(Q)),
     )
-    if leading_condition is not None:
+    if degree:
         scales = [
             equation.profile_phase().diff(coordinate)
             for coordinate in equation.coordinates
         ]
         conditions = conditions_unique(
             conditions,
-            (
-                leading_condition,
-                sp.Or(*(sp.Ne(value, 0) for value in scales)),
-            ),
+            (sp.Or(*(sp.Ne(value, 0) for value in scales)),),
+            (leading_condition,) if leading_condition is not None else (),
         )
     unknowns = (*coefficients, *(equation.parameters[name] for name in solve_for))
-    algebra = solve(tuple(value for _, value in terms), unknowns, conditions)
+    if elimination == "reverse":
+        unknowns = unknowns[::-1]
+    system = tuple(value for _, value in terms)
+    if operation == "coefficients":
+        return {
+            "status": "constructed",
+            **evidence,
+            "coefficient_system": system,
+            "unknowns": unknowns,
+            "conditions": conditions,
+            "first_integral": integration,
+        }
+    algebra = solve(
+        system, unknowns, conditions, prefer_groebner=elimination == "groebner_first"
+    )
     candidates = []
     occupied_names = frozenset(
         (*equation.parameters, *(item.name for item in equation.coordinates))
     )
-    for branch in algebra.branches:
+    for branch_index, branch in enumerate(algebra.branches, 1):
         values = _simplify_numeric_values(branch.values)
-        polynomial = auxiliary.normal_form(ansatz.subs(values, simultaneous=True))
         specialized = replace(
             auxiliary,
             rhs=auxiliary.rhs.subs(values, simultaneous=True),
@@ -212,6 +384,7 @@ def solve_ansatz(
             if auxiliary.velocity is not None
             else None,
         )
+        polynomial = specialized.normal_form(ansatz.subs(values, simultaneous=True))
         # Build realizations before phase restoration, so Q' is always a phase derivative.
         phase_probe = sp.Dummy("phase", real=True)
         phase = equation.profile_phase().subs(values, simultaneous=True)
@@ -246,13 +419,28 @@ def solve_ansatz(
                 realization,
                 phase_probe,
                 bool(degree),
-                family == "log_derivative" and bool(degree),
+                requires_q,
+                auxiliary_parameter_names,
             )
             if candidate["verification"]["status"] == "verified":
                 candidate["solution_identity"] = solution_identity(
                     candidate, phase_probe, phase, auxiliary.id
                 )
             profile = candidate["profile"]
+            candidate["algebraic_branch"] = branch_index
+            xi = sp.Dummy("xi", real=True)
+            candidate["phase_profile"] = profile.xreplace(
+                {phase_probe: xi + equation.shift}
+            )
+            candidate["phase_definition"] = equation.profile_phase() - equation.shift
+            candidate["phase_auxiliary_profile"] = (
+                candidate["auxiliary_profile"].xreplace(
+                    {phase_probe: xi + equation.shift}
+                )
+                if candidate["auxiliary_profile"] is not None
+                else None
+            )
+            candidate["phase_symbol"] = xi
             candidate["profile"] = profile.xreplace({phase_probe: phase})
             if (
                 realization.interval == "sech"
@@ -295,36 +483,25 @@ def solve_ansatz(
         item["count"] for item in algebra.failures if item["status"] == "inconsistent"
     )
     unresolved = sum(
-        item["count"] for item in algebra.failures if item["status"] == "inconclusive"
+        item["count"]
+        for item in algebra.failures
+        if item["status"] in {"unresolved", "inconclusive"}
+    ) + sum(
+        candidate["verification"]["status"] == "inconclusive"
+        for candidate in candidates
     )
     leading_contradiction = (
         _leading_contradiction(terms, leading[0])
-        if degree and len(leading) == 1 and not candidates
+        if leading_condition is not None and len(leading) == 1 and not candidates
         else None
     )
     return {
+        **evidence,
         "status": "verified"
         if any(c["verification"]["status"] == "verified" for c in candidates)
         else "inconclusive"
         if unresolved
-        or any(c["verification"]["status"] == "inconclusive" for c in candidates)
         else "inconsistent",
-        "auxiliary": auxiliary.id,
-        "auxiliary_relation": auxiliary.rhs,
-        "defining_relation": auxiliary.relation,
-        "auxiliary_conditions": conditions_unique(
-            auxiliary_conditions, auxiliary.conditions
-        ),
-        "velocity_derivative": auxiliary.rhs.diff(Q) / 2
-        if len(auxiliary.variables) == 2
-        else None,
-        "degree": degree,
-        "family": family,
-        "basis": [
-            {"monomial": monomial, "weight": weight} for monomial, weight in basis
-        ],
-        "ansatz": ansatz,
-        "leading_condition": leading_condition,
         "leading_contradiction": leading_contradiction,
         "ansatz_derivative_steps": [
             {"order": order, "value": value}
@@ -332,11 +509,16 @@ def solve_ansatz(
         ],
         "ansatz_derivative_count": len(derivatives) - 1,
         "coefficient_system": tuple(value for _, value in terms),
+        "first_integral": integration,
         "coefficient_terms": [
             {"monomial": monomial, "value": value} for monomial, value in terms
         ],
         "candidates": candidates,
         "branch_failures": algebra.failures,
+        "unresolved_systems": algebra.unresolved,
+        "algebraic_completeness": "unresolved"
+        if unresolved
+        else "resolved_within_tested_system",
         "inconsistent_branches": inconsistent,
         "unresolved_branches": unresolved,
     }

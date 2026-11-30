@@ -16,6 +16,6 @@
     "traveling_wave": {"k": 1, "omega": "omega"}
   },
   "auxiliary_equations": ["riccati"],
-  "target_solution_types": ["nonconstant"],
-  "search_budget": {"max_degree": 1}
+  "expand_auxiliary_search": true,
+  "target_solution_types": ["nonconstant"]
 }

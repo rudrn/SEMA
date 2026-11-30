@@ -11,7 +11,7 @@
 {% set profile_name = symbol(equation.dependent) ~ '\\left(' ~ coordinates ~ '\\right)' %}
 # Search for exact solutions
 
-## 1. Original equation
+## 1. Problem statement
 
 {% set origin = report.input.get('source') %}
 {% if origin %}
@@ -36,7 +36,7 @@ The input assumptions are {{ assumptions | join(', ') }}.
 Parameters to determine from the coefficient system: {% for name in equation.solve_for %}${{ symbol(name) }}${{ ", " if not loop.last else "." }}{% endfor %}
 
 {% endif %}
-## 2. Change of variables
+## 2. Traveling-wave reduction
 
 {% if narrative.get("status") == "written" %}
 **Editorial overview.** {{ plain_prose(narrative.sections.reduction) }}
@@ -59,7 +59,9 @@ The input left the phase unspecified. {% if selected_wave.origin == 'agent' %}Th
 For a traveling-wave profile, assume that points with the same phase share the same value of ${{ symbol(equation.dependent) }}$.
 
 {% if evidence.get('generic_phase_latex') %}
-$$\xi={{ evidence.generic_phase_latex }}, \qquad {{ profile_name }}=Y(\xi)$$
+$$\xi={{ evidence.generic_phase_latex }}-{{ evidence.get('shift_latex', 'z_0') }}, \qquad {{ profile_name }}=Y(\xi)$$
+
+The phase shift is an arbitrary real constant.
 
 Let $Y_j=d^jY/d\xi^j$, with $Y_0=Y$. Since the phase is linear, the chain rule gives one factor of the corresponding phase coefficient for each derivative with respect to an original coordinate.
 
@@ -98,13 +100,13 @@ Let $Y_j=d^jY/d\xi^j$, with $Y_0=Y$.
 
 {% endif %}
 {% endif %}
-Use the {{ 'selected symbolic phase' if selected_wave else 'phase from the request' }} in the symbolic analysis.
-
+{% if not evidence.get('generic_phase_latex') %}
 $$\xi = {{ analysis.phase.latex }}, \qquad {{ profile_name }} = Y(\xi)$$
 
+{% endif %}
 The reduced equation for this request is
 {% else %}
-Write $\xi$ for the independent variable and $Y_j=d^jY/d\xi^j$ for the profile derivatives.
+Write $\xi={{ analysis.phase.latex }}-{{ evidence.get('shift_latex', 'z_0') }}$ for the shifted independent variable and $Y_j=d^jY/d\xi^j$ for the profile derivatives.
 {% endif %}
 
 $${{ evidence.get('reduced_latex') or reduced.latex }} = 0$$
@@ -113,6 +115,15 @@ $${{ evidence.get('reduced_latex') or reduced.latex }} = 0$$
 Conditions on the original parameters {{ conditions(analysis.conditions) }}.
 
 {% endif %}
+{% endif %}
+{% if integrated %}
+A symbolic first integral was used with an explicit integration constant.
+
+$$ {{ integrated.equation.latex }} = 0 $$
+
+{% elif equation.get('first_integral') %}
+The search used the original reduced ODE because no polynomial first integral was established.
+
 {% endif %}
 ## 3. Dominant balance and ansatz degree
 
@@ -126,7 +137,7 @@ Conditions on the original parameters {{ conditions(analysis.conditions) }}.
 The run produced no data for selecting a degree.
 
 {% else %}
-Set $s=\xi-\xi_*$ and substitute $Y\sim A s^{-p}$, where $p>0$ and the leading amplitude $A$ is real and nonzero.
+Set $s=\xi-\xi_*$ and substitute $Y\sim A s^{-p}$, where $p>0$ and the leading amplitude $A$ is complex and nonzero.
 For the leading singularity to cancel, at least two terms must have the same lowest exponent of $s$.
 
 {% set terms = evidence.get('balance_terms', []) %}
@@ -175,7 +186,7 @@ Example satisfying the balance conditions {{ conditions(branch.witness) }}.
 **Excluded balance candidates**
 
 {% for branch in analysis.excluded_balances %}
-- $p={{ branch.pole_order.latex }}$. The conditions {{ conditions(branch.conditions) }} are incompatible with each other or with a real $A\ne0$ and $p>0$.
+- $p={{ branch.pole_order.latex }}$. The conditions {{ conditions(branch.conditions) }} are incompatible with each other or with $A\ne0$ and $p>0$.
 {% if branch.get('formal_roots') %}
   The leading equation ${{ branch.leading.latex }}=0$ also has formal roots $A={{ branch.formal_roots[0].latex }}$ and $A={{ branch.formal_roots[1].latex }}$ on its nondegenerate quadratic branch. These roots describe the leading equation alone.
 {% endif %}
@@ -187,7 +198,7 @@ Example satisfying the balance conditions {{ conditions(branch.witness) }}.
 The remaining positive integer candidates {{ orders | join(', ') }} guide the choice of ansatz weight. The basis of each hypothesis determines which weights are available.
 
 {% else %}
-The real-amplitude analysis supplied no positive integer pole order. Complex leading amplitudes at complex poles fall outside this test.
+The balance analysis supplied no positive integer pole order.
 {% if research.get('hypotheses') %}
 The ansatz weights evaluated below are separate search hypotheses within the enabled scope.
 {% endif %}
@@ -213,98 +224,33 @@ Other untested balance weights {{ scope.untested | join(', ') }}.
 {% endif %}
 
 {% endif %}
-## 4. Ansatz, coefficient system, and verification
+{% for item in analysis.get('fractional_pole_orders', []) %}
+The fractional order $p={{ item.pole_order.latex }}$ suggests testing $Y=W^p$ on a suitable branch, giving order $1$ for $W$. The substitution requires a domain check before use.
 
-{% if narrative.get("status") == "written" %}
+{% endfor %}
+## 4. Search strategy
+
+{% set scope = analysis.get('admissible_hypotheses', []) %}
+Auxiliary equations {{ (scope | map(attribute='auxiliary') | unique | list or report.input.get('auxiliary_equations', [])) | join(', ') }}.
+Ansatz families {{ (scope | map(attribute='family') | unique | list or report.input.get('ansatz_families', [])) | join(', ') }}.
+{% if report.get('limits') %}
+The search includes weights through {{ report.limits.max_degree }} and allows {{ '%g' | format(report.limits.tool_seconds) }} s per mathematical operation.
+{% endif %}
+{% if narrative.get('status') == 'written' %}
+
 **Editorial overview.** {{ plain_prose(narrative.sections.method) }}
 
 {% endif %}
-
-
 {% if research.get('hypotheses') %}
-{% for hypothesis in research.hypotheses %}
-{% if hypothesis.status == 'verified' %}
-{% set hypothesis_number = loop.index %}
-{% include 'report/hypothesis.md.j2' %}
-{% endif %}
-{% endfor %}
-{% set unsuccessful = research.hypotheses | rejectattr('status', 'equalto', 'verified') | list %}
-{% if unsuccessful %}
-### Trials without a verified solution
 
-| Hypothesis | Auxiliary law | Family | Weight | Result |
+| Trial | Auxiliary equation | Ansatz | Weight | Result |
 | --- | --- | --- | ---: | --- |
-{% for hypothesis in research.hypotheses %}
-{% if hypothesis.status != 'verified' %}
-{% set detail = hypothesis.get('result', {}).get('reason') %}
-| {{ loop.index }} | {{ code(hypothesis.auxiliary) }} | {{ code(hypothesis.get('family', 'polynomial')) }} | {{ hypothesis.degree }} | {{ statuses.get(hypothesis.status, hypothesis.status) }}{% if detail %}. {{ plain_prose(reasons.get(detail, detail)) }}{% endif %} |
-{% endif %}
+{% for trial in research.hypotheses %}
+| {{ loop.index }} | {{ code(trial.auxiliary) }}{% if trial.get('coefficients') %} (configured coefficients){% endif %} | {{ code(trial.get('family', 'polynomial')) }}{% if trial.get('basis') %} (custom basis){% endif %} | {{ trial.degree }}{% if trial.get('root_degree') %}/{{ trial.root_degree }}{% endif %} | {{ statuses.get(trial.status, trial.status) }} |
 {% endfor %}
-
-{% endif %}
-{% else %}
-The run log contains no evaluated hypotheses.
-
-{% endif %}
-{% if events %}
-{% include 'report/events.md.j2' %}
-{% endif %}
-## Run details
-
-Run {{ code(report.id) }}.
-{% if report.get('protocol') %}
-Report protocol version {{ report.protocol.report }}.
-{% if report.protocol.research is not none %}
-Research protocol version {{ report.protocol.research }}.
-{% endif %}
-{% endif %}
-Status **{{ statuses.get(status, status) }}**.
-{% if reason %}
-**Reason for stopping** {{ reasons.get(reason, code(reason)) }}.
-{% endif %}
-{% if report.get('source') %}
-{% set source = report.source %}
-Python {{ code(source.python) }}, SymPy {{ code(source.sympy) }}, SEMA {{ code(source.sema) }}.
-{% if source.git_commit %}
-Git commit {{ code(source.git_commit) }}{% if source.checkout_modified %} with local source changes{% endif %}.
-{% endif %}
-Source SHA-256 {{ code(source.source_sha256) }}.
-The run JSON available through the API records the normalized request, effective limits, and symbolic results.
-{% elif report.get('protocol') %}
-Source revision was unavailable in the recorded run.
-{% endif %}
-{% if report.get('protocol') and report.protocol.research and report.protocol.research < 4 %}
-This archival run predates compatibility screening for dominant balances. A fresh run applies the current screening.
-{% endif %}
-{% set usage = research.get('usage', {}) %}
-{% if research.get('hypothesis_coverage') %}
-{% set coverage = research.hypothesis_coverage %}
-{% if coverage.get('planned') is not none %}
-The solver attempted **{{ coverage.attempted }}** of the **{{ coverage.planned }}** distinct nonconstant hypotheses in the search and evaluated {{ coverage.evaluated }} coefficient systems.
-{% else %}
-The solver evaluated **{{ coverage.evaluated }} distinct nonconstant hypotheses** against a minimum of {{ coverage.required }}.
-{% endif %}
-{% if coverage.reason %}
-**Coverage limit.** {{ reasons.get(coverage.reason, code(coverage.reason)) }}.
-{% endif %}
-{% endif %}
-The run used {{ usage.get('tool_calls', 0) }} tool calls, {{ usage.get('agent_steps', 0) }} agent steps, and {{ usage.get('tokens', 0) }} tokens.
-{% if narrative.get('status') == 'written' %}
-Editorial overviews by {{ code(narrative.get('model') or 'the configured model') }} used {{ narrative.tokens }} of the reported tokens.
-{% elif narrative %}
-Report commentary unavailable ({{ code(narrative.reason) }}).
-{% endif %}
-{% if report.get('limits') %}
-{% set limits = report.limits %}
-The search scope includes weights through {{ limits.max_degree }} with {{ '%g' | format(limits.tool_seconds) }} s per mathematical operation.{% if limits.run_seconds is not none %} The run time limit was {{ '%g' | format(limits.run_seconds) }} s.{% endif %}
-{% endif %}
-{% if usage.get('model') %}
-Model {{ code(usage.model) }}.
 {% endif %}
 
-These conclusions cover the verified particular solutions and the ansatz degrees explored in this run.
-
-## 5. Verified particular solutions
+## 5. Exact solutions
 
 {% if narrative.get("status") == "written" %}
 **Editorial overview.** {{ plain_prose(narrative.sections.outcome) }}
@@ -313,13 +259,26 @@ These conclusions cover the verified particular solutions and the ansatz degrees
 
 
 {% if solutions %}
-The final list contains {{ solutions | length }} verified entries after the implemented equivalence checks. Further equivalences between parameterized families may exist.
+The result contains {{ family_count }} canonical families, {{ solutions | length }} verified realizations, and {{ algebraic_branch_count }} verified algebraic branches.
 
 {% endif %}
-{% for solution in solutions %}
+{% for group in groups %}
+### Family {{ loop.index }}
+
+{% for solution in group %}
 **{{ 'Nonconstant' if solution.type == 'nonconstant' else 'Constant' }} particular solution {{ loop.index }}.**
 
-$${{ profile_name }} = {{ solution.profile.latex }}$$
+{% if solution.get('phase_symbol') and solution.get('shift') %}
+$$ {{ profile_name }} = {{ solution.phase_profile.latex }} $$
+{% else %}
+$$ {{ profile_name }} = {{ solution.profile.latex }} $$
+{% endif %}
+{% if solution.get('classification') %}
+Classification {{ solution.classification | map('replace', '_', ' ') | join(', ') }}.
+{% endif %}
+{% if solution.get('parameters', {}).get('specialized') %}
+PDE parameters specialized to zero {{ conditions(solution.parameters.specialized) }}.
+{% endif %}
 
 {% if solution.get('id') in proof_locations %}
 Derivation and verification: {{ proof_locations[solution.id] | join("; ") }}.
@@ -337,9 +296,68 @@ Changing this constant shifts the wave along its phase while keeping the phase c
 {% endif %}
 {% include 'report/conditions.md.j2' %}
 
-> Under the stated conditions, the residual of the original equation is identically zero.
+{% endfor %}
 
 {% else %}
 The search returned no verified particular solutions.
 
 {% endfor %}
+
+## 6. Verification
+
+{% if solutions %}
+Symbolic substitution uses the chain rule, the fitted parameters and the auxiliary relation. The original equation holds identically on the stated domains.
+
+$$\mathcal{R} \equiv 0$$
+
+The solution data retain the residual evidence and the conditions used in the proof.
+{% else %}
+The search produced no verified exact solutions.
+{% endif %}
+
+## 7. Search coverage and limitations
+
+Status **{{ statuses.get(status, status) }}**.
+{% if report.get('algebraic_completeness') %}
+Algebraic coverage **{{ report.algebraic_completeness | replace('_', ' ') }}**.
+{% endif %}
+{% if report.get('unresolved_branches') %}
+Unresolved coefficient-system branches {{ report.unresolved_branches }}.
+{% endif %}
+{% if report.get('skipped_hypotheses') %}
+| Unsearched weight | Auxiliary equation | Family | Reason |
+| ---: | --- | --- | --- |
+{% for trial in report.skipped_hypotheses %}
+| {{ trial.weight }}{% if trial.get('root_degree') %}/{{ trial.root_degree }}{% endif %} | {{ trial.get('auxiliary', 'Any') }}{% if trial.get('coefficients') %} (configured coefficients){% endif %} | {{ trial.get('family', 'Any') }} | {{ trial.reason | replace('_', ' ') }} |
+{% endfor %}
+
+{% endif %}
+{% set coverage = research.get('hypothesis_coverage', {}) %}
+{% if coverage.get('planned') is not none %}
+The search attempted {{ coverage.attempted }} of {{ coverage.planned }} planned nonconstant trials and evaluated {{ coverage.evaluated }} coefficient systems.
+{% if coverage.get('exploratory_attempted') %}
+It attempted {{ coverage.exploratory_attempted }} additional exploratory trials.
+{% endif %}
+{% if coverage.get('groups') %}
+
+| Hypothesis group | Planned | Attempted | Coefficient systems evaluated |
+| --- | ---: | ---: | ---: |
+{% for group, counts in coverage.groups.items() %}
+| {{ group | replace('_', ' ') }} | {{ counts.planned }} | {{ counts.attempted }} | {{ counts.evaluated }} |
+{% endfor %}
+{% endif %}
+{% endif %}
+
+The results concern particular solutions in the tested ansatz classes. The technical run record contains the trial log and the recorded symbolic branches.
+
+{% if verbosity != 'summary' and solutions %}
+
+## Appendix. Coefficient systems and derivations
+
+{% for hypothesis in research.hypotheses %}
+{% if hypothesis.status == 'verified' %}
+{% set hypothesis_number = loop.index %}
+{% include 'report/hypothesis.md.j2' %}
+{% endif %}
+{% endfor %}
+{% endif %}

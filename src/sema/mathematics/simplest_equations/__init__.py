@@ -12,7 +12,26 @@ REGISTRY: dict[str, AuxiliaryEquation] = {
     "riccati": Riccati("riccati", 1, 1 - Q**2),
     "jacobi": Jacobi("jacobi", 1, (1 - Q**2) * (1 - Q**2 / 2), 2, modulus=sp.S.Half),
     "weierstrass": Weierstrass("weierstrass", 2, 4 * Q**3 - 4 * Q, 3),
+    "cubic": Jacobi("cubic", 2, 4 * Q**3 - 4 * Q, 3),
+    "quartic": Jacobi("quartic", 1, (1 - Q**2) * (1 - Q**2 / 2), 2),
 }
+
+COEFFICIENTS = {
+    "riccati": ("a", "b", "c"),
+    "jacobi": ("m",),
+    "weierstrass": ("g2", "g3"),
+    "cubic": tuple(f"c{i}" for i in range(4)),
+    "quartic": tuple(f"c{i}" for i in range(5)),
+    "logistic": (),
+}
+
+
+def equivalent_family(auxiliary: str, family: str) -> str:
+    if family == "elliptic_derivative" or (
+        auxiliary == "logistic" and family in {"log_derivative", "mixed"}
+    ):
+        return "polynomial"
+    return family
 
 
 def configure(
@@ -25,7 +44,25 @@ def configure(
             for key, default in (("a", -sp.S.One), ("b", sp.S.Zero), ("c", sp.S.One))
         )
         return (replace(auxiliary, rhs=a * Q**2 + b * Q + c),)
+    if identity in {"cubic", "quartic"}:
+        polynomial = sum(
+            parameters.get(key, auxiliary.rhs.expand().coeff(Q, i)) * Q**i
+            for i, key in enumerate(COEFFICIENTS[identity])
+        )
+        auxiliary = replace(auxiliary, rhs=polynomial)
+        square = polynomial_square(polynomial)
+        if square is not None:
+            velocities = (square, -square) if square != 0 else (square,)
+            return tuple(replace(auxiliary, velocity=value) for value in velocities)
+        return (auxiliary,)
     if isinstance(auxiliary, Jacobi):
+        for form in ("cn", "dn"):
+            if f"{form}_modulus" in parameters:
+                m = parameters.get("m", parameters[f"{form}_modulus"])
+                polynomial = (1 - Q**2) * (
+                    1 - m + m * Q**2 if form == "cn" else Q**2 + m - 1
+                )
+                return (replace(auxiliary, rhs=polynomial, modulus=m, form=form),)
         if "p0" in parameters:
             polynomial = sum(
                 parameters.get(f"p{i}", sp.S.Zero) * Q**i for i in range(5)

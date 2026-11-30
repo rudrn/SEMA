@@ -17,6 +17,6 @@
   },
   "auxiliary_equations": ["jacobi"],
   "auxiliary_parameters": {"jacobi": {"quartic": [0, 0, 1, 0, -1]}},
-  "target_solution_types": ["nonconstant"],
-  "search_budget": {"max_degree": 1}
+  "expand_auxiliary_search": true,
+  "target_solution_types": ["nonconstant"]
 }

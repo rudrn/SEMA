@@ -4,7 +4,11 @@ from collections import Counter
 from sema.templating import templates
 from sema.tools.executor import ToolExecutor
 
-from .strategy import evaluated_nonconstant_hypotheses, nonconstant_trials
+from .strategy import (
+    evaluated_nonconstant_hypotheses,
+    nonconstant_trials,
+    planned_coverage,
+)
 
 MAX_CONTEXT_BYTES = 12_000
 
@@ -15,8 +19,8 @@ def compact(value: object) -> str:
 
 def prompt(tools: ToolExecutor) -> str:
     return templates.get_template("agent/researcher.md.j2").render(
-        auxiliaries=tools.request.auxiliary_equations,
-        families=tools.request.ansatz_families,
+        auxiliaries=[item["id"] for item in tools.catalog()],
+        families={family for item in tools.catalog() for family in item["weights"]},
     )
 
 
@@ -43,10 +47,17 @@ def context(
         if "nonconstant" in tools.request.target_solution_types
         else 0,
         "evaluated_nonconstant_hypotheses": evaluated_nonconstant_hypotheses(tools),
+        "pending_nonconstant_hypotheses": len(tools.pending_trials()),
+        "coverage_groups": planned_coverage(tools).get("groups", {}),
+        "first_integral_available": analysis.get("first_integral_available", False),
         "max_degree": tools.limits.max_degree,
         "pole_orders": analysis.get(
             "pole_orders", analysis.get("logistic_degrees", [])
         ),
+        "fractional_pole_orders": [
+            item["pole_order"]["text"]
+            for item in analysis.get("fractional_pole_orders", [])[:8]
+        ],
         "available_auxiliaries": tools.catalog(),
         "analysis_status": analysis["status"],
         "phase_origin": analysis.get("phase_origin"),
@@ -58,7 +69,7 @@ def context(
                 item["degree"],
                 item["status"],
             ]
-            for item in state.hypotheses.values()
+            for item in list(state.hypotheses.values())[-24:]
         ],
         "verified": list(state.solutions)[:24],
         "verified_counts": dict(

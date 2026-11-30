@@ -6,6 +6,8 @@ from typing import Any
 import sympy as sp
 
 from sema.mathematics.simplest_equations.elliptic import (
+    JacobiNormal,
+    JacobiNormalPrime,
     JacobiSN,
     JacobiSNPrime,
     QuarticQ,
@@ -20,6 +22,7 @@ _OPERATIONS = {
         sp.Add,
         sp.Mul,
         sp.Pow,
+        sp.Tuple,
         sp.exp,
         sp.log,
         sp.Abs,
@@ -31,6 +34,8 @@ _OPERATIONS = {
         sp.tanh,
         sp.coth,
         sp.tan,
+        JacobiNormal,
+        JacobiNormalPrime,
         JacobiSN,
         JacobiSNPrime,
         QuarticQ,
@@ -65,6 +70,12 @@ _CONSTANTS = {
 
 
 def encode(expression: sp.Basic) -> dict[str, Any]:
+    if isinstance(expression, sp.CRootOf):
+        return {
+            "op": "algebraic_root",
+            "coefficients": [str(value) for value in expression.poly.all_coeffs()],
+            "index": int(expression.index),
+        }
     if isinstance(expression, sp.Symbol):
         return {
             "op": "dummy" if isinstance(expression, sp.Dummy) else "symbol",
@@ -134,6 +145,22 @@ def decode(node: dict[str, Any]) -> sp.Basic:
             ):
                 raise ValueError("invalid AST rational")
             return sp.Rational(int(n), int(d))
+        if op == "algebraic_root":
+            coefficients, index = item.get("coefficients"), item.get("index")
+            if (
+                not isinstance(coefficients, list)
+                or not 2 <= len(coefficients) <= 17
+                or not all(
+                    isinstance(c, str) and re.fullmatch(r"-?\d{1,128}", c)
+                    for c in coefficients
+                )
+                or int(coefficients[0]) == 0
+                or type(index) is not int
+                or not 0 <= index < len(coefficients) - 1
+            ):
+                raise ValueError("invalid algebraic root")
+            x = sp.Symbol("x")
+            return sp.CRootOf(sp.Poly.from_list(list(map(int, coefficients)), x), index)
         if (
             op == "constant"
             and isinstance(item.get("name"), str)

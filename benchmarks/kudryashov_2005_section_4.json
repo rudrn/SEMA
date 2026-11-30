@@ -1,0 +1,18 @@
+{
+  "source": {
+    "document": "N. A. Kudryashov, Simplest equation method to look for exact solutions of nonlinear differential equations (2005), section 4",
+    "equation_number": 1,
+    "page": 1225,
+    "specialization": "Use alpha = beta = C0 = 0, gamma = 1 and C1 = -135/2 in (4.1)."
+  },
+  "equation": {
+    "name": "kudryashov-2005-section-4",
+    "kind": "ode",
+    "expression": "y3 + y**2/2 - 135/2",
+    "dependent": "y",
+    "independent": ["z"]
+  },
+  "target_solution_types": ["nonconstant"],
+  "expand_auxiliary_search": true,
+  "search_budget": {"max_degree": 3, "tool_seconds": 4}
+}

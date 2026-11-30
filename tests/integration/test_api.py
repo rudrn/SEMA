@@ -108,7 +108,14 @@ def test_http_fisher_report_and_sse_replay(tmp_path, mode):
             assert (await client.get("/health")).json() == {"status": "ok"}
             response = await client.post(
                 "/v1/runs",
-                json={**PAYLOAD, "mode": mode, "search_budget": {"max_degree": 2}},
+                json={
+                    **PAYLOAD,
+                    "mode": mode,
+                    "expand_auxiliary_search": False,
+                    "editorial_review": mode == "agent",
+                    "report_verbosity": "detailed",
+                    "search_budget": {"max_degree": 2},
+                },
             )
             assert response.status_code == 202
             assert response.json()["status"] == "pending"
@@ -126,31 +133,31 @@ def test_http_fisher_report_and_sse_replay(tmp_path, mode):
                 await client.get(url + "/report", params={"format": "json"})
             ).json()
             assert report["research"]["analysis"]["logistic_degrees"] == [2]
-            assert report["protocol"] == {"research": 9, "report": 11}
+            assert report["protocol"] == {"research": 11, "report": 13}
             assert len(report["source"]["source_sha256"]) == 64
             assert [event["kind"] for event in report["events"][:3]] == [
                 "run_created",
                 "run_started",
                 "equation_analyzed",
             ]
-            assert report["events"][1]["payload"]["research_protocol_version"] == 9
+            assert report["events"][1]["payload"]["research_protocol_version"] == 11
             assert report["events"][1]["payload"]["source"] == report["source"]
             assert report["events"][-1]["kind"] == "run_finished"
             markdown_report = (await client.get(url + "/report")).text
             section_order = [
-                "## 1. Original equation",
-                "## 2. Change of variables",
+                "## 1. Problem statement",
+                "## 2. Traveling-wave reduction",
                 "## 3. Dominant balance",
-                "## 4. Ansatz",
-                "## Run timeline",
-                "## Run details",
-                "## 5. Verified particular solutions",
+                "## 4. Search strategy",
+                "## 5. Exact solutions",
+                "## 6. Verification",
+                "## 7. Search coverage and limitations",
+                "## Appendix.",
             ]
             locations = [markdown_report.index(section) for section in section_order]
             assert locations == sorted(locations)
-            assert "Report protocol version 11." in markdown_report
-            assert "Research protocol version 9." in markdown_report
-            assert report["source"]["source_sha256"] in markdown_report
+            assert report["source"]["source_sha256"] not in markdown_report
+            assert "## Run timeline" not in markdown_report
             problem = markdown_report[locations[0] : locations[1]]
             assert "u_{xx}" in problem
             reduction = markdown_report[locations[1] : locations[2]]
@@ -158,27 +165,24 @@ def test_http_fisher_report_and_sse_replay(tmp_path, mode):
             assert r"$u_{t}$ | $\omega Y_{1}$" in reduction
             assert r"$u_{xx}$ | $k^{2} Y_{2}$" in reduction
             assert reduction.count("Fixed by the input") == 2
-            assert r"\log\frac{1-Q}{Q}=\xi-z_{0}" in markdown_report
-            answer = markdown_report[locations[-1] :]
+            assert r"\log\frac{1-Q}{Q}=\xi" in markdown_report
+            answer = markdown_report[locations[4] : locations[5]]
             assert r"u\left(x,t\right) = \frac{1}" in answer
             assert "an arbitrary shift" in answer
             assert answer.count("particular solution ") == len(solutions)
             assert "$-2p = -p-2$" in markdown_report
-            assert "## Run timeline" in markdown_report
             assert "$Q^{4}$" in markdown_report
             assert "$a_{2} = 1$" in markdown_report
             assert "Eliminate a variable linearly" in markdown_report
             assert "Contributions to the coefficient" in markdown_report
             assert r"\mathcal{R} \equiv 0" in markdown_report
             if mode == "agent":
-                assert "Tool call `solve_with_ansatz`" in markdown_report
                 assert report["research"]["report_narrative"]["tokens"] == 320
                 assert report["research"]["usage"]["tokens"] == 320
                 for paragraph in report["research"]["report_narrative"][
                     "sections"
                 ].values():
                     assert paragraph in markdown_report
-                assert "Editorial overviews by `fake-report-writer`" in markdown_report
             else:
                 assert "report_narrative" not in report["research"]
             pdf = await client.get(url + "/report", params={"format": "pdf"})
@@ -212,7 +216,10 @@ def test_http_fisher_report_and_sse_replay(tmp_path, mode):
         assert evidence["research"] == report["research"]
         visible_pdf = report_path(settings.reports_dir, report)
         visible_typst = report_path(settings.reports_dir, report, "typ")
-        assert set(visible_pdf.parent.iterdir()) == {visible_pdf, visible_typst}
+        assert set(visible_pdf.parent.iterdir()) == {
+            report_path(settings.reports_dir, report, extension)
+            for extension in ("pdf", "typ")
+        }
         pdf_path = archive_path(settings.report_archive_dir, report["id"], "pdf")
         typst_path = archive_path(settings.report_archive_dir, report["id"], "typ")
         assert set(path.parent.iterdir()) == {

@@ -1,3 +1,5 @@
+import json
+
 from sema.llm.base import Provider
 from sema.tools.executor import BudgetExhausted, ToolExecutor
 from sema.tools.registry import schemas
@@ -15,11 +17,21 @@ async def investigate(tools: ToolExecutor, provider: Provider) -> str:
         None if limits.tokens is None else limits.tokens - reserved_tokens(limits)
     )
     while limits.agent_steps is None or state.agent_steps < limits.agent_steps:
-        progress = (len(state.hypotheses), set(inspections), tools.needs_reduction)
+        progress = (
+            len(state.hypotheses),
+            tuple((name, result.get("offset")) for name, result in inspections.items()),
+            tools.needs_reduction,
+            len(tools.inspected_trials),
+        )
         definitions = [
             schema
             for schema in schemas(include_wave_selection=tools.needs_reduction)
-            if schema["function"]["name"] not in inspections
+            if (
+                schema["function"]["name"] == "list_hypotheses"
+                and tools.request.expand_auxiliary_search
+            )
+            or schema["function"]["name"] not in inspections
+            or inspections[schema["function"]["name"]].get("next_offset") is not None
         ]
         messages = context(tools, history, system_prompt, inspections)
         # Use input UTF-8 size as a conservative preflight and provider usage for accounting.
@@ -69,9 +81,16 @@ async def investigate(tools: ToolExecutor, provider: Provider) -> str:
             if result["status"] != "error":
                 if call.name in ("analyze_equation", "find_dominant_balance"):
                     inspections[call.name] = result
-                elif call.name in ("list_simplest_equations", "list_hypotheses"):
-                    # The current catalog and hypothesis list are always in the summary.
+                elif call.name == "list_simplest_equations":
                     inspections[call.name] = {"status": "see current summary"}
+                elif call.name == "list_hypotheses":
+                    query = json.loads(call.arguments)
+                    if not query.get("id"):
+                        inspections[call.name] = {
+                            "status": "see current summary",
+                            "offset": query.get("offset", 0),
+                            "next_offset": result.get("next_offset"),
+                        }
                 elif call.name == "select_traveling_wave":
                     inspections.clear()
             if result["status"] == "finished":
@@ -81,8 +100,9 @@ async def investigate(tools: ToolExecutor, provider: Provider) -> str:
             )
         if limits.agent_steps is None and progress == (
             len(state.hypotheses),
-            set(inspections),
+            tuple((name, result.get("offset")) for name, result in inspections.items()),
             tools.needs_reduction,
+            len(tools.inspected_trials),
         ):
             return "agent_stalled"
     raise BudgetExhausted("agent_steps")

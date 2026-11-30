@@ -21,6 +21,7 @@ class Verification:
     reduced_residual: sp.Expr | None = None
     witness: Conditions = ()
     omitted_substitutions: int = 0
+    original_residual: sp.Expr | None = None
 
 
 def _coefficient_sums(
@@ -94,6 +95,7 @@ def verify(
     original = equation.expression.subs(values, simultaneous=True)
     residual = original.xreplace(replacements)
     bounded(residual)
+    original_residual = residual
     substituted_residual = residual if sp.count_ops(residual) <= 100 else None
     conditions = conditions_unique(
         conditions, tuple(item for item in denominators(residual) if not item.has(Q))
@@ -108,10 +110,18 @@ def verify(
             value.is_zero is False for _, value in auxiliary.coefficient_terms(residual)
         ):
             return Verification(
-                "rejected", residual, conditions, "nonzero original residual"
+                "rejected",
+                residual,
+                conditions,
+                "nonzero original residual",
+                original_residual=original_residual,
             )
         return Verification(
-            "inconclusive", residual, conditions, "original residual not proved zero"
+            "inconclusive",
+            residual,
+            conditions,
+            "original residual not proved zero",
+            original_residual=original_residual,
         )
     point = real_witness(conditions)
     if point is None:
@@ -120,6 +130,7 @@ def verify(
             residual,
             conditions,
             "branch conditions lack a real witness",
+            original_residual=original_residual,
         )
     substitutions = tuple(
         (index, sp.expand(replacements[jet]))
@@ -141,4 +152,5 @@ def verify(
         residual if sp.count_ops(residual) <= 100 else None,
         tuple(sp.Eq(symbol, value, evaluate=False) for symbol, value in point.items()),
         sum(bool(any(index)) for index in equation.jets.values()) - len(substitutions),
+        original_residual,
     )

@@ -17,6 +17,7 @@ class Profile:
     implicit_polynomial: sp.Expr | None = None
     initial_value: sp.Expr | None = None
     initial_velocity: sp.Expr | None = None
+    proof_initial_value: sp.Expr | None = None
 
 
 @dataclass(frozen=True)
@@ -40,6 +41,14 @@ class AuxiliaryEquation:
             V, self.velocity if self.velocity is not None else self.rhs, evaluate=False
         )
 
+    @property
+    def reduction_polynomial(self) -> sp.Expr:
+        return self.rhs
+
+    @property
+    def velocity_derivative(self) -> sp.Expr:
+        return self.rhs.diff(Q) / 2
+
     def normal_form(self, expression: sp.Expr) -> sp.Expr:
         expression = sp.cancel(expression)
         if len(self.variables) == 1:
@@ -47,7 +56,7 @@ class AuxiliaryEquation:
         numerator, denominator = expression.as_numer_denom()
         if denominator.has(V):
             raise ValueError("unexpected velocity in the denominator")
-        remainder = sp.rem(numerator, V**2 - self.rhs, V)
+        remainder = sp.rem(numerator, V**2 - self.reduction_polynomial, V)
         return sp.cancel(remainder / denominator)
 
     def derivative(self, expression: sp.Expr) -> sp.Expr:
@@ -55,8 +64,47 @@ class AuxiliaryEquation:
             velocity = self.velocity if self.velocity is not None else self.rhs
             return self.normal_form(velocity * expression.diff(Q))
         return self.normal_form(
-            V * expression.diff(Q) + self.rhs.diff(Q) / 2 * expression.diff(V)
+            V * expression.diff(Q) + self.velocity_derivative * expression.diff(V)
         )
+
+    @property
+    def phase_velocity(self) -> sp.Expr:
+        if len(self.variables) == 2:
+            return V
+        return self.velocity if self.velocity is not None else self.rhs
+
+    def custom_basis(
+        self, elements: tuple[tuple[int, int, int], ...]
+    ) -> tuple[tuple[sp.Expr, int], ...]:
+        velocity = self.phase_velocity
+        velocity_weight = self.velocity_weight or 2
+        return tuple(
+            (
+                Q**power * velocity**prime * (velocity / Q) ** log,
+                max(
+                    power * self.pole_order + prime * velocity_weight + log,
+                    log - power,
+                ),
+            )
+            for power, prime, log in elements
+        )
+
+    def independent_basis(
+        self, basis: tuple[tuple[sp.Expr, int], ...]
+    ) -> tuple[tuple[sp.Expr, int], ...]:
+        # Eliminate only dependencies over exact rational constants. A symbolic
+        # pivot could vanish on a parameter branch.
+        basis = tuple(sorted(basis, key=lambda item: item[1]))
+        vectors = [
+            self.normal_form(term).expand().as_coefficients_dict() for term, _ in basis
+        ]
+        terms = sorted(set().union(*vectors), key=sp.default_sort_key)
+        if not terms:
+            return ()
+        matrix = sp.Matrix(
+            [[vector.get(term, 0) for vector in vectors] for term in terms]
+        )
+        return tuple(basis[i] for i in matrix.rref()[1])
 
     def basis(self, degree: int, family: str) -> tuple[tuple[sp.Expr, int], ...]:
         if family == "log_derivative":
@@ -66,7 +114,7 @@ class AuxiliaryEquation:
                 else (self.velocity if self.velocity is not None else self.rhs)
             )
             return tuple(((velocity / Q) ** j, j) for j in range(degree + 1))
-        return tuple(
+        polynomial = tuple(
             sorted(
                 [
                     (Q**j, j * self.pole_order)
@@ -81,6 +129,23 @@ class AuxiliaryEquation:
                 key=lambda item: item[1],
             )
         )
+        if family == "laurent":
+            return tuple(
+                sorted(
+                    (*polynomial, *((Q**-j, j) for j in range(1, degree + 1))),
+                    key=lambda item: item[1],
+                )
+            )
+        if family == "mixed" and self.id != "logistic":
+            return tuple(
+                sorted(
+                    (*polynomial, *self.basis(degree, "log_derivative")[1:]),
+                    key=lambda item: item[1],
+                )
+            )
+        if family == "elliptic_derivative" and not self.velocity_weight:
+            return ((sp.S.One, 0),)
+        return polynomial
 
     def coefficient_terms(
         self, expression: sp.Expr
@@ -113,3 +178,6 @@ class AuxiliaryEquation:
         occupied_names: frozenset[str] = frozenset(),
     ) -> tuple[Profile, ...]:
         raise NotImplementedError
+
+    def realized_velocity(self, profile: sp.Expr, phase: sp.Symbol) -> sp.Expr:
+        return profile.diff(phase)
