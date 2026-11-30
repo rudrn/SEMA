@@ -51,23 +51,28 @@ def equation_evidence(
     wave = {}
     formal = {}
     if len(scales) == 2:
-        used_names = {*coordinates, *equation.parameters}
+        used_names = {
+            dependent,
+            *coordinates,
+            *(s.name for s in equation.expression.free_symbols),
+        }
+        phase_symbols = set().union(*(scale.free_symbols for scale in scales))
         names = []
-        for name in ("kappa", "Omega"):
-            while name in used_names:
+        for name, scale in zip(("k", "omega"), scales, strict=True):
+            reserved = used_names | {
+                symbol.name for symbol in phase_symbols if symbol != scale
+            }
+            while name in reserved:
                 name += "_w"
             names.append(name)
+            used_names.add(name)
         multipliers = tuple(sp.Dummy(name) for name in names)
         formal = jet_substitutions(equation, jets, multipliers)
         wave = {
-            "generic_phase_latex": sp.latex(
-                sp.Add(
-                    *(
-                        multiplier * coordinate
-                        for multiplier, coordinate in zip(
-                            multipliers, equation.coordinates, strict=True
-                        )
-                    )
+            "generic_phase_latex": " + ".join(
+                f"{sp.latex(multiplier)} {sp.latex(coordinate)}"
+                for multiplier, coordinate in zip(
+                    multipliers, equation.coordinates, strict=True
                 )
             ),
             "generic_reduced_latex": sp.latex(

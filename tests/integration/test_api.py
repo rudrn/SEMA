@@ -154,8 +154,9 @@ def test_http_fisher_report_and_sse_replay(tmp_path, mode):
             problem = markdown_report[locations[0] : locations[1]]
             assert "u_{xx}" in problem
             reduction = markdown_report[locations[1] : locations[2]]
-            assert r"$u_{t}$ | $\Omega Y_{1}$" in reduction
-            assert r"$u_{xx}$ | $\kappa^{2} Y_{2}$" in reduction
+            assert r"\xi=k x + \omega t" in reduction
+            assert r"$u_{t}$ | $\omega Y_{1}$" in reduction
+            assert r"$u_{xx}$ | $k^{2} Y_{2}$" in reduction
             assert reduction.count("Fixed by the input") == 2
             assert r"\log\frac{1-Q}{Q}=\xi-z_{0}" in markdown_report
             answer = markdown_report[locations[-1] :]
