@@ -5,3 +5,9 @@ Find verified exact particular solutions of the requested types using SEMA's mat
 {% include "agent/simplest_equation_method.md.j2" %}
 
 The summary shows the enabled auxiliary laws, ansatz families, weights and completed trials. Prioritize candidates supported by dominant balance. Try distinct combinations across the enabled search scope. The solver automatically attempts the remaining combinations after your tool-driven work ends. Treat uncertain or timed-out attempts as unresolved.
+
+{% if optimized | default(false) %}
+Use `list_hypotheses` to see the remaining wall and CAS budgets, complexity estimates, known aliases, and measured stage times. Use a `trial_key` as `prioritize` to change queue order. For a promising unresolved or timed-out trial, inspect its saved systems by hypothesis ID and request `retry` with its hypothesis ID or `trial_key`. Prefer an informative alternative elimination order or justified specialization to an exact repeat.
+
+Prefer a joint symbolic auxiliary family before trying its coefficient specializations. Reuse established equivalences and previous solutions to focus on genuinely different profiles and domains. Continue after the first verified result and keep unresolved branches visible. Choose by the equation, balance, constraints and costs.
+{% endif %}

@@ -405,3 +405,63 @@ def test_exact_comparison_of_different_hyperbolic_formulas():
         )["status"]
         == "equivalent"
     )
+
+
+@pytest.mark.parametrize("mode", ["free", "solve"])
+def test_weierstrass_keeps_both_invariants_for_a_third_order_equation(mode):
+    from sema.mathematics.simplest_equations.elliptic import WeierstrassPPrime
+
+    equation = ode("y3-12*y*y1")
+    solutions = verified(
+        trial(
+            equation,
+            "weierstrass",
+            2,
+            coefficients={key: {"mode": mode} for key in ("g2", "g3")},
+        )
+    )
+    candidate = next(item for item in solutions if item["profile"].func is WeierstrassP)
+    profile = candidate["profile"]
+    _, g2, g3 = profile.args
+    assert g2.is_Symbol and g3.is_Symbol and g2 != g3
+    assert not candidate["auxiliary_parameter_relations"]
+    assert (
+        sp.Ne(g2**3 - 27 * g3**2, 0).canonical
+        in candidate["verification"]["conditions"]
+    )
+    phase = sp.Symbol("z", real=True)
+    assert profile.diff(phase) == WeierstrassPPrime(*profile.args)
+    assert sp.expand(profile.diff(phase, 3) - 12 * profile * profile.diff(phase)) == 0
+
+
+@pytest.mark.parametrize(
+    ("a", "b", "c", "expected_count", "functions"),
+    [
+        (-1, 0, 1, 2, (sp.tanh, sp.coth)),
+        (-1, 0, -1, 1, (sp.tan,)),
+        (-1, 2, -1, 1, ()),
+        (0, 2, -1, 2, (sp.exp,)),
+        (0, 0, 1, 1, ()),
+        (0, 0, 0, 0, ()),
+    ],
+)
+def test_real_riccati_discriminants_and_degenerate_laws(
+    a, b, c, expected_count, functions
+):
+    from sema.mathematics.simplest_equations.riccati import Riccati
+
+    x, shift = sp.symbols("x shift", real=True)
+    rhs = a * Q**2 + b * Q + c
+    realized = Riccati("riccati", 1, rhs).realizations(x, shift, {})
+    assert len(realized) == expected_count
+    for function in functions:
+        assert any(profile.q.has(function) for profile in realized)
+    for profile in realized:
+        assert (
+            sp.trigsimp(sp.simplify(profile.q.diff(x) - rhs.xreplace({Q: profile.q})))
+            == 0
+        )
+    if c == -1 and a == -1 and b == 0:
+        assert realized[0].exclusions == (sp.cos(x - shift),)
+    if a == -1 and b == 2:
+        assert realized[0].exclusions == (x - shift,)

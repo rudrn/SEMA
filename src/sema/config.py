@@ -43,6 +43,7 @@ class Settings(BaseSettings):
                 request.tool_calls,
                 request.tokens,
                 min(request.max_degree or 8, 8),
+                request.cas_seconds,
             )
         return Limits(
             min(request.run_seconds or self.max_run_seconds, self.max_run_seconds),
@@ -51,6 +52,9 @@ class Settings(BaseSettings):
             min(request.tool_calls or self.max_tool_calls, self.max_tool_calls),
             min(request.tokens or self.max_agent_tokens, self.max_agent_tokens),
             min(request.max_degree or self.max_ansatz_degree, self.max_ansatz_degree),
+            min(request.cas_seconds, self.max_run_seconds)
+            if request.cas_seconds
+            else None,
         )
 
 
@@ -62,3 +66,4 @@ class Limits:
     tool_calls: int | None
     tokens: int | None
     max_degree: int
+    cas_seconds: float | None = None

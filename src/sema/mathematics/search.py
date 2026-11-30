@@ -5,6 +5,7 @@ import sympy as sp
 from .algebraic_solver import Branch, solve
 from .conditions import denominators, normalize_constraints
 from .equation import Conditions, Equation, conditions_unique
+from .profiling import Profile as Timings
 from .reduction import bounded, first_integral, reduce
 from .simplest_equations import AuxiliaryEquation, Q, V
 from .simplest_equations.base import Profile
@@ -59,6 +60,7 @@ def _candidate(
     nonconstant: bool,
     requires_q: bool,
     auxiliary_parameter_names: frozenset[str],
+    extend_domain: bool = False,
 ) -> dict:
     realization_conditions = realization.conditions
     if (
@@ -92,7 +94,17 @@ def _candidate(
         realized[V] = auxiliary.realized_velocity(realization.q, phase_probe)
     profile = polynomial.xreplace(realized)
     exclusions = realization.exclusions
-    if requires_q:
+    # The polynomial normal form was independently substituted into the
+    # original equation. If its Q denominator disappeared, derivatives exist
+    # through zeros of every regular, explicit auxiliary realization.
+    removable_q = (
+        extend_domain
+        and requires_q
+        and verification.status == "verified"
+        and realization.implicit_polynomial is None
+        and not polynomial.as_numer_denom()[1].has(Q)
+    )
+    if requires_q and not removable_q:
         numerator = sp.together(realization.q).as_numer_denom()[0]
         if numerator.is_zero is not False:
             exclusions = (*exclusions, numerator)
@@ -212,6 +224,13 @@ def _candidate(
             ),
             "normalized_conditions": normalized,
             "original_equation": equation.expression,
+            **(
+                {
+                    "domain_extension": "canceled auxiliary denominator; original residual verified on the regular polynomial profile"
+                }
+                if removable_q
+                else {}
+            ),
             "parameter_substitutions": parameter_relations,
             "auxiliary_relation": auxiliary.relation,
             "method": auxiliary.id + "_chain_rule",
@@ -247,7 +266,13 @@ def solve_ansatz(
     elimination: str = "default",
     auxiliary_parameter_names: frozenset[str] = frozenset(),
     require_integral: bool = False,
+    timings: Timings | None = None,
+    branch_seconds: float | None = None,
+    extend_domain: bool = False,
+    prepared: sp.Tuple | None = None,
+    unresolved_systems: sp.Tuple | None = None,
 ) -> dict:
+    timings = timings or Timings()
     raw_basis = (
         auxiliary.custom_basis(elements)
         if elements
@@ -332,35 +357,57 @@ def solve_ansatz(
         integration = {"constant": constant, "equation": residual}
         equation = replace(equation, parameters={**equation.parameters, name: constant})
         solve_for = [*solve_for, name]
-    derivatives = [auxiliary.normal_form(ansatz)]
-    for _ in jets[1:]:
-        derivatives.append(auxiliary.derivative(derivatives[-1]))
-        bounded(derivatives[-1])
-    substituted = residual.xreplace(dict(zip(jets, derivatives, strict=True)))
-    bounded(substituted)
-    terms = auxiliary.coefficient_terms(substituted)
-    conditions = conditions_unique(
-        equation.conditions,
-        auxiliary_conditions,
-        auxiliary.conditions,
-        tuple(guard for guard in denominators(substituted) if not guard.has(Q)),
-    )
-    if degree:
-        scales = [
-            equation.profile_phase().diff(coordinate)
-            for coordinate in equation.coordinates
-        ]
+    anchors = {item.name: item for item in (Q, V, *coefficients)}
+
+    def bindings(packet: sp.Tuple) -> dict:
+        return {
+            dummy: anchors[dummy.name]
+            for dummy in packet.atoms(sp.Dummy)
+            if dummy.name in anchors
+        }
+
+    if prepared is not None:
+        derivatives, terms, conditions = prepared.xreplace(bindings(prepared))
+        derivatives = list(derivatives)
+        terms = tuple(tuple(item) for item in terms)
+        conditions = tuple(conditions)
+    else:
+        with timings.measure("derivatives"):
+            derivatives = [auxiliary.normal_form(ansatz)]
+            for _ in jets[1:]:
+                derivatives.append(auxiliary.derivative(derivatives[-1]))
+                bounded(derivatives[-1])
+        substituted = residual.xreplace(dict(zip(jets, derivatives, strict=True)))
+        bounded(substituted)
+        with timings.measure("coefficient_system"):
+            terms = auxiliary.coefficient_terms(substituted, timings=timings)
         conditions = conditions_unique(
-            conditions,
-            (sp.Or(*(sp.Ne(value, 0) for value in scales)),),
-            (leading_condition,) if leading_condition is not None else (),
+            equation.conditions,
+            auxiliary_conditions,
+            auxiliary.conditions,
+            tuple(guard for guard in denominators(substituted) if not guard.has(Q)),
         )
+        if degree:
+            scales = [
+                equation.profile_phase().diff(coordinate)
+                for coordinate in equation.coordinates
+            ]
+            conditions = conditions_unique(
+                conditions,
+                (sp.Or(*(sp.Ne(value, 0) for value in scales)),),
+                (leading_condition,) if leading_condition is not None else (),
+            )
     unknowns = (*coefficients, *(equation.parameters[name] for name in solve_for))
     if elimination == "reverse":
         unknowns = unknowns[::-1]
     system = tuple(value for _, value in terms)
     if operation == "coefficients":
         return {
+            "prepared": sp.Tuple(
+                sp.Tuple(*derivatives),
+                sp.Tuple(*(sp.Tuple(*term) for term in terms)),
+                sp.Tuple(*conditions),
+            ),
             "status": "constructed",
             **evidence,
             "coefficient_system": system,
@@ -368,8 +415,26 @@ def solve_ansatz(
             "conditions": conditions,
             "first_integral": integration,
         }
+    remaining = []
+    if unresolved_systems is not None:
+        unresolved_systems = unresolved_systems.xreplace(bindings(unresolved_systems))
+        for equations, variables, guards, relations in unresolved_systems:
+            remaining.append(
+                Branch(
+                    tuple(equations),
+                    tuple(value for value in unknowns if value in variables),
+                    tuple(guards),
+                    {item.lhs: item.rhs for item in relations},
+                )
+            )
     algebra = solve(
-        system, unknowns, conditions, prefer_groebner=elimination == "groebner_first"
+        system,
+        unknowns,
+        conditions,
+        prefer_groebner=elimination == "groebner_first",
+        profile=timings,
+        branch_seconds=branch_seconds,
+        remaining=tuple(remaining),
     )
     candidates = []
     occupied_names = frozenset(
@@ -409,19 +474,30 @@ def solve_ansatz(
                 candidate_auxiliary = replace(specialized, velocity=1 - Q**2)
             else:
                 polynomial_on_component = polynomial
-            candidate = _candidate(
-                equation,
-                candidate_auxiliary,
-                polynomial_on_component,
-                coefficients,
-                branch,
-                values,
-                realization,
-                phase_probe,
-                bool(degree),
-                requires_q,
-                auxiliary_parameter_names,
-            )
+            with timings.measure("verification"):
+                candidate = _candidate(
+                    equation,
+                    candidate_auxiliary,
+                    polynomial_on_component,
+                    coefficients,
+                    branch,
+                    values,
+                    realization,
+                    phase_probe,
+                    bool(degree),
+                    requires_q,
+                    auxiliary_parameter_names,
+                    extend_domain,
+                )
+            if integration is not None:
+                # The constant is determined by the primitive along the profile.
+                # The original equation has no such parameter.
+                constant = integration["constant"]
+                candidate["integration_constant_relations"] = [
+                    item
+                    for item in candidate["parameter_relations"]
+                    if item.lhs == constant
+                ]
             if candidate["verification"]["status"] == "verified":
                 candidate["solution_identity"] = solution_identity(
                     candidate, phase_probe, phase, auxiliary.id
@@ -509,6 +585,8 @@ def solve_ansatz(
         ],
         "ansatz_derivative_count": len(derivatives) - 1,
         "coefficient_system": tuple(value for _, value in terms),
+        "reused_coefficient_system": prepared is not None,
+        "resumed_algebraic_branches": len(remaining),
         "first_integral": integration,
         "coefficient_terms": [
             {"monomial": monomial, "value": value} for monomial, value in terms

@@ -1,4 +1,5 @@
 import json
+from time import monotonic
 
 from sema.llm.base import Provider
 from sema.tools.executor import BudgetExhausted, ToolExecutor
@@ -46,11 +47,15 @@ async def investigate(tools: ToolExecutor, provider: Provider) -> str:
         )
         if remaining < 1:
             raise BudgetExhausted("tokens")
-        response = await provider.chat(
-            messages,
-            definitions,
-            max_tokens=min(remaining, 4096 if search_token_limit is None else 800),
-        )
+        started = monotonic()
+        try:
+            response = await provider.chat(
+                messages,
+                definitions,
+                max_tokens=min(remaining, 4096 if search_token_limit is None else 800),
+            )
+        finally:
+            state.metrics["llm_seconds"] += monotonic() - started
         state.agent_steps += 1
         state.tokens += response.tokens
         state.model = response.model or state.model

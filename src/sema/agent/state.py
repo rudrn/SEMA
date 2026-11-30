@@ -2,6 +2,7 @@ import hashlib
 import json
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from time import monotonic
 from typing import Any
 
 type EventSink = Callable[[str, dict, dict], Awaitable[None]]
@@ -35,9 +36,60 @@ class ResearchState:
     report_narrative: dict = field(default_factory=dict)
     hypothesis_coverage: dict = field(default_factory=dict)
 
+    metrics: dict = field(
+        default_factory=lambda: {
+            "cas_seconds": 0.0,
+            "llm_seconds": 0.0,
+            "duplicates_prevented": 0,
+            "timeouts": 0,
+            "profiling": {},
+            "verified_discoveries": [],
+        }
+    )
+    started: float = field(default_factory=monotonic)
+    priorities: dict[str, int] = field(default_factory=dict)
+    previews: dict[str, dict] = field(default_factory=dict)
+    resumed_from: str | None = None
+    relationships: list[dict] = field(default_factory=list)
+
+    def restore(self, checkpoint: dict) -> None:
+        self.analysis = checkpoint.get("analysis", {})
+        for item in checkpoint.get("hypotheses", []):
+            item = dict(item)
+            candidates = item.get("result", {}).get("candidates", [])
+            for summary, candidate in zip(
+                item.get("candidates", []), candidates, strict=False
+            ):
+                identity = summary["id"]
+                self.candidates[identity] = {
+                    **candidate,
+                    "id": identity,
+                    "hypothesis_id": item["id"],
+                }
+            if item.get("branch_status") == "pending":
+                item.update(status="timeout", branch_status="timeout")
+            self.hypotheses[item["id"]] = item
+        self.solutions = {item["id"]: item for item in checkpoint.get("solutions", [])}
+        self.candidates.update(self.solutions)
+        self.priorities = dict(checkpoint.get("priorities", {}))
+        self.previews = dict(checkpoint.get("previews", {}))
+        self.resumed_from = checkpoint.get("resumed_from")
+        self.relationships = list(checkpoint.get("solution_relationships", []))
+
+    def record_interrupted_operation(self) -> None:
+        for item in self.hypotheses.values():
+            if item["status"] == "running":
+                item.update(status="timeout", branch_status="timeout")
+                self.metrics["timeouts"] += 1
+
     def snapshot(self) -> dict:
         return {
             "analysis": self.analysis,
+            "metrics": {**self.metrics, "wall_seconds": monotonic() - self.started},
+            "priorities": self.priorities,
+            "previews": self.previews,
+            "solution_relationships": self.relationships,
+            **({"resumed_from": self.resumed_from} if self.resumed_from else {}),
             "hypotheses": list(self.hypotheses.values()),
             "solutions": list(self.solutions.values()),
             **(
@@ -110,6 +162,14 @@ class ResearchState:
             if identity not in self.solutions:
                 self.candidates[identity] = item
             if status == "verified":
+                if identity not in self.solutions:
+                    self.metrics["verified_discoveries"].append(
+                        {
+                            "id": identity,
+                            "wall_seconds": monotonic() - self.started,
+                            "cas_seconds": self.metrics["cas_seconds"],
+                        }
+                    )
                 self.solutions.setdefault(identity, item)
             summary.append(
                 {

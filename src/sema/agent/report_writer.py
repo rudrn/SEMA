@@ -1,4 +1,5 @@
 import re
+from time import monotonic
 from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, StringConstraints
@@ -73,8 +74,12 @@ async def write_narrative(
         await record_narrative(state, "skipped", reason="full_report_token_budget")
         return
 
+    started = monotonic()
     try:
-        response = await provider.chat(messages, [], max_tokens=output_limit)
+        try:
+            response = await provider.chat(messages, [], max_tokens=output_limit)
+        finally:
+            state.metrics["llm_seconds"] += monotonic() - started
     except ProviderError:
         await record_narrative(state, "unavailable", reason="provider_error")
         return

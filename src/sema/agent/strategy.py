@@ -1,5 +1,6 @@
 import json
-from collections import defaultdict
+from collections import Counter
+from fractions import Fraction
 
 from sema.application.trial import SolveArgs
 from sema.tools.executor import ToolExecutor, trial_group
@@ -25,39 +26,64 @@ def _evaluated_keys(tools: ToolExecutor) -> set[str]:
 
 
 def nonconstant_trials(tools: ToolExecutor) -> list[SolveArgs]:
+    return tools.admissible_trials()
+
+
+def next_trial(tools: ToolExecutor, pending: list[SolveArgs]) -> SolveArgs:
+    if tools.request.mode == "baseline" or not tools.optimized:
+        if tools.request.mode == "baseline":
+            return pending[0]
+        orders = set(tools.state.analysis.get("pole_orders", []))
+        matching = (trial for trial in pending if trial.degree in orders)
+        return next(matching, pending[0])
     analysis = tools.state.analysis
-    balance = set(analysis.get("pole_orders", analysis.get("logistic_degrees", [])))
-    trials = sorted(
-        tools.admissible_trials(),
-        key=lambda trial: (
-            trial.degree not in balance and trial.root_degree is None,
-            5
-            if trial.root_degree is not None
-            else 4
-            if trial.coefficients and trial.auxiliary in {"cubic", "quartic"}
-            else 3
-            if trial.family == "mixed"
-            else 2
-            if trial.coefficients
-            else 1
-            if trial.auxiliary in {"cubic", "quartic"}
-            else 0,
-            trial.degree,
-        ),
-    )
-    if not tools.request.expand_auxiliary_search:
-        return trials
-    buckets = defaultdict(list)
-    for trial in trials:
-        buckets[trial_group(trial)].append(trial)
-    # Give each enabled family a trial before spending the remaining budget on
-    # more variants of the same family.
-    return [
-        bucket[index]
-        for index in range(max(map(len, buckets.values()), default=0))
-        for bucket in buckets.values()
-        if index < len(bucket)
-    ]
+    orders = {Fraction(order) for order in analysis.get("pole_orders", [])} | {
+        Fraction(item["pole_order"]["text"])
+        for item in analysis.get("fractional_pole_orders", [])
+    }
+    attempted = Counter()
+    runtimes = Counter()
+    discoveries = Counter()
+    for item in tools.state.hypotheses.values():
+        if "group" not in item:
+            continue
+        group = item["group"]
+        attempted[group] += 1
+        runtimes[group] += item.get("cas_seconds", 0)
+        discoveries[group] += item.get("new_profiles", 0)
+    remaining = tools.budget()
+    allowance = min(value for value in remaining.values() if value is not None)
+
+    def priority(trial: SolveArgs) -> tuple:
+        group = trial_group(trial)
+        samples = attempted[group]
+        symbolic = sum(item.mode != "fixed" for item in trial.coefficients.values())
+        size = tools.complexity(trial)["score"]
+        projected = (runtimes[group] + size * 0.025) / (samples + 1)
+        override = tools.state.priorities.get(tools.trial_key(trial), 0)
+        balanced = (
+            Fraction(trial.degree, trial.root_degree or 1) in orders or not orders
+        )
+        seed = group == "base" and trial.family == "polynomial" and balanced
+        seed_missing = attempted["base"] < 2 and override <= 0
+        preferred = trial.auxiliary in tools.request.auxiliary_equations
+        return (
+            seed_missing and not seed,
+            seed_missing and seed and not preferred,
+            samples > 0 and override <= 0,
+            samples // 2 - override,
+            not balanced,
+            projected > allowance,
+            # In a new group, try the joint search before fixed-coefficient
+            # slices, provided it fits the remaining computation budget.
+            bool(trial.coefficients)
+            and any(value.mode == "fixed" for value in trial.coefficients.values())
+            and not samples,
+            projected / (1 + min(2, discoveries[group]) / (samples + 1)),
+            -symbolic,
+        )
+
+    return min(pending, key=priority)
 
 
 def planned_coverage(tools: ToolExecutor, reason: str | None = None) -> dict:
@@ -66,9 +92,25 @@ def planned_coverage(tools: ToolExecutor, reason: str | None = None) -> dict:
         for item in tools.state.analysis.get("admissible_hypotheses", [])
     }
     attempted = {
-        item["trial_key"] for item in tools.state.hypotheses.values() if item["degree"]
+        key
+        for item in tools.state.hypotheses.values()
+        if item["degree"]
+        for key in [
+            item["trial_key"],
+            *(alias["trial_key"] for alias in item.get("aliases", [])),
+        ]
     }
     evaluated = _evaluated_keys(tools)
+    analytical_keys = {
+        item["canonical_key"]: item["trial_key"]
+        for item in tools.state.analysis.get("admissible_hypotheses", [])
+        if "canonical_key" in item
+    }
+    for item in tools.state.hypotheses.values():
+        if representative := analytical_keys.get(item.get("canonical_key")):
+            attempted.add(representative)
+            if item["trial_key"] in evaluated:
+                evaluated.add(representative)
     groups: dict[str, dict[str, int]] = {}
     if tools.request.expand_auxiliary_search:
         for trial in tools.state.analysis.get("admissible_hypotheses", []):
@@ -94,11 +136,11 @@ def planned_coverage(tools: ToolExecutor, reason: str | None = None) -> dict:
 
 async def complete_hypothesis_coverage(tools: ToolExecutor) -> None:
     exhaustive = (
-        tools.limits.agent_steps is None
+        tools.request.mode in {"baseline", "heuristic"}
+        or tools.limits.agent_steps is None
         or tools.request.adaptive_search
         or tools.request.expand_auxiliary_search
     )
-    attempted = {item["trial_key"] for item in tools.state.hypotheses.values()}
     if (
         exhaustive
         and "constant" in tools.request.target_solution_types
@@ -118,26 +160,65 @@ async def complete_hypothesis_coverage(tools: ToolExecutor) -> None:
         await tools.dispatch("select_traveling_wave", "{}", phase_origin="coverage")
         if tools.needs_reduction:
             return
-    for trial in nonconstant_trials(tools):
+    pending_keys = {item["trial_key"] for item in tools.pending_trials()}
+    pending = [
+        trial
+        for trial in nonconstant_trials(tools)
+        if tools.trial_key(trial) in pending_keys
+    ]
+    while pending:
         if (
             not exhaustive
             and evaluated_nonconstant_hypotheses(tools) >= MIN_NONCONSTANT_HYPOTHESES
         ):
             return
-        if tools.trial_key(trial) in attempted:
-            continue
+        trial = next_trial(tools, pending)
+        pending.remove(trial)
         await tools.state.event("coverage_hypothesis_selected", **trial.model_dump())
         await tools.dispatch("solve_with_ansatz", trial.model_dump_json())
 
+    if tools.state.resumed_from and tools.optimized:
+        retried = {item.get("retry_of") for item in tools.state.hypotheses.values()}
+        for trial in nonconstant_trials(tools):
+            key = tools.trial_key(trial)
+            previous = next(
+                (
+                    item
+                    for item in tools.state.hypotheses.values()
+                    if item["trial_key"] == key
+                ),
+                None,
+            )
+            if (
+                previous
+                and previous["id"] not in retried
+                and (
+                    previous.get("branch_status") in {"timeout", "unresolved"}
+                    or previous.get("result", {}).get("unresolved_branches")
+                )
+            ):
+                await tools.dispatch(
+                    "list_hypotheses", json.dumps({"prioritize": key, "retry": True})
+                )
+
 
 async def deterministic(tools: ToolExecutor) -> str:
+    if tools.optimized or tools.request.adaptive_search:
+        await complete_hypothesis_coverage(tools)
+        return (
+            "no_profile_reduction_selected"
+            if tools.needs_reduction
+            else "catalog_exhausted"
+        )
     targets = tools.request.target_solution_types
     if "nonconstant" in targets and tools.needs_reduction:
         await tools.dispatch("select_traveling_wave", "{}")
     data = tools.state.analysis
     orders = set(data.get("pole_orders", data.get("logistic_degrees", [])))
     catalog = tools.catalog()
-    if "constant" in targets:
+    if "constant" in targets and not any(
+        item["degree"] == 0 for item in tools.state.hypotheses.values()
+    ):
         await tools.dispatch(
             "solve_with_ansatz",
             json.dumps(
@@ -151,10 +232,6 @@ async def deterministic(tools: ToolExecutor) -> str:
     if "nonconstant" in targets:
         if tools.needs_reduction:
             return "no_profile_reduction_selected"
-        if tools.request.adaptive_search or tools.request.expand_auxiliary_search:
-            for trial in nonconstant_trials(tools):
-                await tools.dispatch("solve_with_ansatz", trial.model_dump_json())
-            return "catalog_exhausted"
         for entry in catalog:
             for family, admissible in entry["weights"].items():
                 degrees = [degree for degree in admissible if degree in orders]
@@ -168,6 +245,14 @@ async def deterministic(tools: ToolExecutor) -> str:
                         reason="no balance-selected degree within the search budget",
                     )
                 for degree in degrees:
+                    trial = SolveArgs(
+                        auxiliary=entry["id"], family=family, degree=degree
+                    )
+                    if any(
+                        item.get("trial_key") == tools.trial_key(trial)
+                        for item in tools.state.hypotheses.values()
+                    ):
+                        continue
                     await tools.dispatch(
                         "solve_with_ansatz",
                         json.dumps(

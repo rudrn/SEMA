@@ -115,6 +115,15 @@ def _is_witness_value(symbol: sp.Symbol, value: sp.Expr) -> bool:
     )
 
 
+def _satisfies(conditions: Conditions, values: dict[sp.Symbol, sp.Expr]) -> bool:
+    try:
+        return not specialize(conditions, values)
+    except TypeError:
+        # A trial point can be outside a radical or rational expression's real
+        # domain. It says nothing about the remaining points or the family.
+        return False
+
+
 def real_witness(conditions: Conditions) -> dict[sp.Symbol, sp.Expr] | None:
     """Prove consistency by a concrete exact real specialization."""
     if not conditions:
@@ -151,7 +160,7 @@ def real_witness(conditions: Conditions) -> dict[sp.Symbol, sp.Expr] | None:
         values = dict(zip(symbols, points, strict=True))
         if all(
             _is_witness_value(symbol, value) for symbol, value in values.items()
-        ) and not specialize(conditions, values):
+        ) and _satisfies(conditions, values):
             return values
     equalities = [
         item.lhs - item.rhs for item in conditions if isinstance(item, sp.Equality)
@@ -189,7 +198,7 @@ def real_witness(conditions: Conditions) -> dict[sp.Symbol, sp.Expr] | None:
             if all(
                 _is_witness_value(symbol, value) for symbol, value in values.items()
             ):
-                if not specialize(conditions, values):
+                if _satisfies(conditions, values):
                     return values
     return None
 

@@ -24,6 +24,7 @@ from sema.llm.fake import FakeProvider
 from sema.mathematics.conditions import zero_under
 from sema.mathematics.parser import parse_equation
 from sema.mathematics.simplest_equations.elliptic import QuarticQ, QuarticQPrime
+from sema.mathematics.solution_identity import profile_relation
 from sema.reporting.files import archive_path, report_path
 from sema.reporting.renderer import markdown
 from sema.utils.serialization import decode, math_json
@@ -174,10 +175,7 @@ def test_agent_restarts_kdv_burgers_search(tmp_path):
             settings.report_archive_dir, document["id"], "md"
         ).read_text()
         assert "## 7. Search coverage and limitations" in report
-        for number, hypothesis in enumerate(document["research"]["hypotheses"], 1):
-            assert (f"### Hypothesis {number}." in report) == (
-                hypothesis["status"] == "verified"
-            )
+        assert "## Appendix." not in report
         assert any(
             event["kind"] == "hypothesis_finished" for event in document["events"]
         )
@@ -253,7 +251,8 @@ def check_equation_report(
     assert "Omitted elimination steps" not in source
     for number, hypothesis in enumerate(research["hypotheses"], 1):
         assert (f"### Hypothesis {number}." in source) == (
-            hypothesis["status"] == "verified"
+            request.report_verbosity == "detailed"
+            and hypothesis["status"] == "verified"
         )
     if request.source.specialization:
         assert "Specialization imposed before the search." in source.split("## 2.")[0]
@@ -477,6 +476,127 @@ def test_benchmark_agent_exposes_and_covers_expanded_trials(case):
         assert groups[group]["attempted"] > 0
 
 
+def reference_coverage(reference: dict, run: dict) -> tuple[int, int]:
+    """Measure proved recovery of an earlier verified profile set off the search path."""
+    problem = (
+        "kind",
+        "expression",
+        "dependent",
+        "independent",
+        "assumptions",
+        "traveling_wave",
+    )
+    if any(
+        reference["input"]["equation"].get(key) != run["input"]["equation"].get(key)
+        for key in problem
+    ):
+        raise ValueError(
+            "reference and experiment require the same equation and assumptions"
+        )
+
+    def verified(report):
+        return [
+            item
+            for item in report["research"]["solutions"]
+            if item["verification"]["status"] == "verified"
+            and item["verification"]["residual"]["text"] == "0"
+        ]
+
+    def domain(identity):
+        return (
+            identity["interval"],
+            *(
+                tuple(
+                    sorted(
+                        json.dumps(item["ast"], sort_keys=True)
+                        for item in identity[group]
+                    )
+                )
+                for group in ("conditions", "relations", "exclusions")
+            ),
+        )
+
+    by_domain = {}
+    actual = verified(run)
+    ids = {item["id"] for item in actual}
+    for item in actual:
+        identity = item.get("solution_identity")
+        if identity and identity["profile"]["ast"]:
+            by_domain.setdefault(domain(identity), []).append(identity)
+    expected = verified(reference)
+    matched = 0
+    for item in expected:
+        if item["id"] in ids:
+            matched += 1
+            continue
+        identity = item.get("solution_identity")
+        if not identity or not identity["profile"]["ast"]:
+            continue
+        conditions = [
+            item["ast"]
+            for group in ("conditions", "relations")
+            for item in identity[group]
+        ]
+        exclusions = [item["ast"] for item in identity["exclusions"]]
+        for candidate in by_domain.get(domain(identity), []):
+            try:
+                left, right, guards, excluded = decode(
+                    {
+                        "op": "Tuple",
+                        "args": [
+                            identity["profile"]["ast"],
+                            candidate["profile"]["ast"],
+                            {"op": "Tuple", "args": conditions},
+                            {"op": "Tuple", "args": exclusions},
+                        ],
+                    }
+                )
+            except ValueError:
+                continue
+            if (
+                profile_relation(
+                    left,
+                    right,
+                    tuple(guards),
+                    tuple(guards),
+                    tuple(excluded),
+                    tuple(excluded),
+                    {},
+                )
+                == "equivalent"
+            ):
+                matched += 1
+                break
+    return matched, len(expected)
+
+
+def test_reference_coverage_compares_profile_identity_and_domain():
+    x = sp.Symbol("x", real=True)
+    zero = math_json(sp.S.Zero)
+    data = {"input": {"equation": {"kind": "ode", "expression": "y1+y**2-1"}}}
+
+    def candidate(identity, formula, exclusions):
+        return {
+            "id": identity,
+            "verification": {"status": "verified", "residual": zero},
+            "solution_identity": math_json(
+                {
+                    "profile": formula,
+                    "conditions": (),
+                    "relations": (),
+                    "exclusions": exclusions,
+                    "interval": None,
+                }
+            ),
+        }
+
+    reference = {**data, "research": {"solutions": [candidate("a", sp.coth(x), (x,))]}}
+    run = {**data, "research": {"solutions": [candidate("b", 1 / sp.tanh(x), (x,))]}}
+    assert reference_coverage(reference, run) == (1, 1)
+    run["research"]["solutions"] = [candidate("c", 1 / sp.tanh(x), ())]
+    assert reference_coverage(reference, run) == (0, 1)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -484,7 +604,21 @@ if __name__ == "__main__":
         action="store_true",
         help="Search the entire enabled catalog without DeepSeek",
     )
+    parser.add_argument(
+        "--compare-reference",
+        type=Path,
+        nargs=2,
+        metavar=("REFERENCE_JSON", "RUN_JSON"),
+        help="Measure recovery against a verified archive, using symbolic profile comparison",
+    )
     options = parser.parse_args()
+    if options.compare_reference:
+        reference, run = (
+            json.loads(path.read_bytes()) for path in options.compare_reference
+        )
+        matched, total = reference_coverage(reference, run)
+        print(f"{matched}/{total} verified reference profiles recovered.")
+        raise SystemExit(0)
     settings = Settings(_env_file=None) if options.offline else Settings()
     if not options.offline and (
         not settings.deepseek_api_key

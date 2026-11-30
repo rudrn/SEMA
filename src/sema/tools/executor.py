@@ -1,5 +1,7 @@
 import json
 from fractions import Fraction
+from functools import cached_property
+from time import monotonic
 
 from pydantic import ValidationError
 
@@ -14,6 +16,7 @@ from sema.mathematics.simplest_equations import (
     equivalent_family,
 )
 
+from .hypothesis_identity import affine_transport, canonical_law
 from .registry import (
     TOOLS,
     BalanceArgs,
@@ -54,7 +57,21 @@ class ToolExecutor:
         self.math = math
         self.equation = request.equation.model_dump(mode="json", exclude={"name"})
         self.auxiliary_parameters = request.auxiliary_parameters.scalars()
-        self.selected_wave: dict | None = None
+        self.explicit_auxiliary_parameters = request.auxiliary_parameters.scalars(
+            explicit_only=True
+        )
+        self.selected_wave = state.analysis.get("selected_wave")
+        if self.selected_wave:
+            self.equation["traveling_wave"] = self.selected_wave["coefficients"]
+            self.equation["parameters"].extend(self.selected_wave["unknowns"])
+            self.equation["solve_for"].extend(self.selected_wave["unknowns"])
+        self._canonical: dict[str, list[dict]] = {}
+        self._queue: dict[str, SolveArgs] | None = None
+        self.deadline = (
+            state.started + limits.run_seconds
+            if limits.run_seconds is not None
+            else None
+        )
         self.inspected_trials: set[str] = set()
 
     @property
@@ -64,6 +81,10 @@ class ToolExecutor:
         )
 
     def catalog(self) -> list[dict]:
+        return self._catalog
+
+    @cached_property
+    def _catalog(self) -> list[dict]:
         names = self.request.auxiliary_equations
         families = self.request.ansatz_families
         if self.request.expand_auxiliary_search:
@@ -106,12 +127,108 @@ class ToolExecutor:
             for name in names
         ]
 
+    @property
+    def optimized(self) -> bool:
+        return self.request.expand_auxiliary_search or self.request.mode in {
+            "baseline",
+            "heuristic",
+        }
+
+    def canonical_key(self, trial: SolveArgs) -> tuple[str, str]:
+        options = self.trial_options(trial)
+        if not self.optimized or not trial.degree:
+            return self.trial_key(trial), "identical trial"
+        configured = self.auxiliary_parameters.get(trial.auxiliary, {})
+        family = equivalent_family(trial.auxiliary, trial.family)
+        canonical_trial = trial
+        if trial.basis and family == "polynomial":
+            # Repeated monomials carry a single independent coefficient.
+            # Keep lower-weight and denominator semantics unchanged.
+            actual = {
+                (item.q, item.velocity, item.log_derivative) for item in trial.basis
+            }
+            basis = REGISTRY[trial.auxiliary].basis(trial.degree, "polynomial")
+            if trial.auxiliary in {"riccati", "logistic"} and actual == {
+                (weight, 0, 0) for _, weight in basis
+            }:
+                options.pop("basis", None)
+                canonical_trial = trial.model_copy(
+                    update={"basis": [], "family": family}
+                )
+        law, method = canonical_law(
+            canonical_trial, configured, rescale_phase=bool(self.selected_wave)
+        )
+        options.pop("coefficients", None)
+        options.pop("jacobi_form", None)
+        return fingerprint(
+            [
+                law,
+                family,
+                trial.degree,
+                options,
+            ]
+        )[:24], method
+
+    def budget(self) -> dict:
+        return {
+            "wall_seconds": max(0, self.deadline - monotonic())
+            if self.deadline is not None
+            else None,
+            "cas_seconds": max(
+                0, self.limits.cas_seconds - self.state.metrics["cas_seconds"]
+            )
+            if self.limits.cas_seconds is not None
+            else None,
+            "tool_seconds": self.limits.tool_seconds,
+        }
+
+    async def calculate(self, payload: dict, seconds: float) -> dict:
+        remaining = self.budget()
+        for name in ("cas_seconds", "wall_seconds"):
+            if remaining[name] is not None:
+                if remaining[name] <= 0:
+                    raise BudgetExhausted(
+                        "cas_time" if name == "cas_seconds" else "wall_time"
+                    )
+                seconds = min(remaining[name], seconds)
+        started = monotonic()
+        try:
+            result = await self.math(payload, seconds)
+        finally:
+            self.state.metrics["cas_seconds"] += monotonic() - started
+        self.state.metrics["timeouts"] += result.get("status") == "timeout"
+        totals = self.state.metrics["profiling"]
+        for part in result.get("components", [result]):
+            for key, duration in part.get("profiling", {}).items():
+                totals[key] = totals.get(key, 0.0) + duration
+        return result
+
+    def complexity(self, trial: SolveArgs) -> dict:
+        entry = REGISTRY[trial.auxiliary]
+        terms = len(trial.basis or entry.basis(trial.degree, trial.family))
+        unknowns = (
+            terms
+            + len(self.equation["solve_for"])
+            + trial.integrate
+            + sum(
+                coefficient.mode == "solve"
+                for coefficient in trial.coefficients.values()
+            )
+        )
+        order = self.state.analysis.get("order", 1) - trial.integrate
+        estimate = max(1, terms * (trial.degree + max(0, order)) + unknowns**2)
+        return {"basis_terms": terms, "unknowns": unknowns, "score": estimate}
+
     def admissible_trials(self) -> list[SolveArgs]:
+        if self._queue is not None:
+            return list(self._queue.values())
         trials: dict[tuple[str, str, int], SolveArgs] = {}
         for catalog in self.catalog():
             auxiliary = catalog["id"]
             for family, weights in catalog["weights"].items():
-                canonical = equivalent_family(auxiliary, family)
+                canonical = (
+                    family if self.optimized else equivalent_family(auxiliary, family)
+                )
                 for weight in weights:
                     key = auxiliary, canonical, weight
                     if key not in trials or family == "polynomial":
@@ -161,16 +278,54 @@ class ToolExecutor:
                         planned.append(
                             trial.model_copy(update={"root_degree": order.denominator})
                         )
-        return list({self.trial_key(trial): trial for trial in planned}.values())
+        self._canonical = {}
+        unique = {}
+        for trial in planned:
+            key, method = self.canonical_key(trial)
+            if key in unique:
+                previous = unique[key]
+                if previous != trial:
+                    self._canonical.setdefault(key, []).append(
+                        self.alias(previous, trial, method)
+                    )
+            else:
+                unique[key] = trial
+        self._queue = unique
+        return list(unique.values())
+
+    def _planned_representative(self, canonical: str) -> SolveArgs | None:
+        if self._queue is None:
+            self.admissible_trials()
+        assert self._queue is not None
+        return self._queue.get(canonical)
+
+    def alias(self, source: SolveArgs, target: SolveArgs, method: str) -> dict:
+        item = {
+            "trial_key": self.trial_key(target),
+            "method": method,
+            "trial": target.model_dump(exclude_defaults=True),
+        }
+        if method == "affine Riccati normal form":
+            item["parameter_transport"] = affine_transport(
+                source, target, self.auxiliary_parameters.get("riccati", {})
+            )
+        return item
 
     def _parametric_trials(self, trial: SolveArgs) -> list[SolveArgs]:
         keys = COEFFICIENTS[trial.auxiliary]
-        configured = self.auxiliary_parameters.get(trial.auxiliary, {})
+        configured = self.explicit_auxiliary_parameters.get(trial.auxiliary, {})
         unknown = SymbolicCoefficient(mode="solve")
         general = {key: unknown for key in keys if key not in configured}
-        proposals = []
+        proposals = (
+            [trial.model_copy(update={"coefficients": general})] if general else []
+        )
+        if len(general) >= 2 and trial.family == "polynomial":
+            free = SymbolicCoefficient(mode="free")
+            proposals.append(
+                trial.model_copy(update={"coefficients": dict.fromkeys(general, free)})
+            )
         if trial.auxiliary in {"cubic", "quartic"} and not configured:
-            # Sweep sparse polynomial laws before attempting the dense system.
+            # Retain sparse specializations alongside the joint symbolic system.
             # Normalize only this subset; the dense trial retains all coefficients.
             leading = 4 if trial.auxiliary == "cubic" else 1
             for key in keys[:-1]:
@@ -181,8 +336,6 @@ class ToolExecutor:
                 proposals.append(
                     trial.model_copy(update={"coefficients": {**sparse, key: unknown}})
                 )
-        if general:
-            proposals.append(trial.model_copy(update={"coefficients": general}))
         return proposals
 
     @staticmethod
@@ -226,23 +379,46 @@ class ToolExecutor:
         )[:24]
 
     def pending_trials(self) -> list[dict]:
-        attempted = {trial["trial_key"] for trial in self.state.hypotheses.values()}
+        attempted = {
+            key
+            for trial in self.state.hypotheses.values()
+            for key in [
+                trial["trial_key"],
+                *(item["trial_key"] for item in trial.get("aliases", [])),
+            ]
+        }
+        attempted_classes = {
+            trial.get("canonical_key") for trial in self.state.hypotheses.values()
+        }
         return [
             trial
             for trial in self.state.analysis.get("admissible_hypotheses", [])
             if trial["trial_key"] not in attempted
+            and (
+                "canonical_key" not in trial
+                or trial["canonical_key"] not in attempted_classes
+            )
         ]
 
     async def analyze(self) -> None:
         payload = {"action": "analyze", "equation": self.equation}
         if self.selected_wave:
             payload["phase_origin"] = self.selected_wave["origin"]
-        self.state.analysis = await self.math(payload, self.limits.tool_seconds)
+        self.state.analysis = await self.calculate(payload, self.limits.tool_seconds)
+        self._queue = None
         if self.selected_wave:
             self.state.analysis.update(
                 phase_origin=self.selected_wave["origin"],
                 selected_wave=self.selected_wave,
             )
+        self.prepare_plan()
+        await self.state.event(
+            "equation_analyzed",
+            status=self.state.analysis["status"],
+            degrees=self.state.analysis.get("logistic_degrees", []),
+        )
+
+    def prepare_plan(self) -> None:
         data = self.state.analysis
         data["admissible_hypotheses"] = (
             [
@@ -251,8 +427,21 @@ class ToolExecutor:
                     "family": trial.family,
                     "weight": trial.degree,
                     "trial_key": self.trial_key(trial),
+                    **(
+                        {"canonical_key": self.canonical_key(trial)[0]}
+                        if self.optimized
+                        else {}
+                    ),
                     "group": trial_group(trial),
                     "status": "pending",
+                    **(
+                        {"complexity": self.complexity(trial)} if self.optimized else {}
+                    ),
+                    **(
+                        {"aliases": self._canonical[self.canonical_key(trial)[0]]}
+                        if self.canonical_key(trial)[0] in self._canonical
+                        else {}
+                    ),
                     **self.trial_options(trial),
                 }
                 for trial in self.admissible_trials()
@@ -260,11 +449,7 @@ class ToolExecutor:
             if "nonconstant" in self.request.target_solution_types
             else []
         )
-        await self.state.event(
-            "equation_analyzed",
-            status=data["status"],
-            degrees=data.get("logistic_degrees", []),
-        )
+        self.state.metrics["catalog_aliases"] = sum(map(len, self._canonical.values()))
 
     async def _error(self, name: str, code: str) -> dict:
         await self.state.event("tool_error", name=name, code=code)
@@ -331,12 +516,46 @@ class ToolExecutor:
                     "status": "ok",
                     "equations": self.catalog(),
                 }
-            case "list_hypotheses", HypothesesArgs(id=identity, offset=offset) if (
-                identity
-            ):
+            case "list_hypotheses", HypothesesArgs(
+                prioritize=key, priority=priority, retry=retry
+            ) if key:
+                trial = next(
+                    (
+                        trial
+                        for trial in self.admissible_trials()
+                        if self.trial_key(trial) == key
+                    ),
+                    None,
+                )
+                if trial is None:
+                    return await self._error(name, "unknown_trial")
+                if retry:
+                    return await self.retry(trial)
+                self.state.priorities[key] = priority
+                self.inspected_trials.add(f"priority:{key}")
+                await self.state.event(
+                    "hypothesis_prioritized", trial_key=key, priority=priority
+                )
+                return {"status": "ok", "trial": key, "priority": priority}
+            case "list_hypotheses", HypothesesArgs(
+                id=identity, offset=offset, retry=retry
+            ) if identity:
                 hypothesis = self.state.hypotheses.get(identity)
                 if hypothesis is None:
                     return await self._error(name, "unknown_hypothesis")
+                if retry:
+                    trial = SolveArgs.model_validate(
+                        hypothesis.get("trial")
+                        or {
+                            **{
+                                key: hypothesis[key]
+                                for key in SolveArgs.model_fields
+                                if key in hypothesis
+                            },
+                            "operation": "solve",
+                        }
+                    )
+                    return await self.retry(trial, previous=hypothesis)
                 result = hypothesis.get("result", {})
                 systems = [
                     system
@@ -369,11 +588,21 @@ class ToolExecutor:
                     ],
                 }
             case "list_hypotheses", HypothesesArgs(offset=offset):
+                page = 8 if self.optimized else 12
                 return {
                     "status": "ok",
                     "pending_count": len(pending := self.pending_trials()),
-                    "pending": pending[offset : offset + 12],
-                    "next_offset": offset + 12 if offset + 12 < len(pending) else None,
+                    "pending": pending[offset : offset + page],
+                    "budget": self.budget(),
+                    "profiling": self.state.metrics["profiling"],
+                    "coverage": {
+                        "planned": len(data.get("admissible_hypotheses", [])),
+                        "pending": len(pending),
+                        "attempted": len(self.state.hypotheses),
+                    },
+                    "next_offset": offset + page
+                    if offset + page < len(pending)
+                    else None,
                     "hypotheses": [
                         {
                             "id": item["id"],
@@ -385,13 +614,22 @@ class ToolExecutor:
                         for item in self.state.hypotheses.values()
                     ],
                 }
-            case "compare_solutions", EquivalenceArgs(left=left, right=right):
+            case "compare_solutions", EquivalenceArgs(
+                left=left, right=right
+            ) as comparison:
                 if (
                     left.id not in self.state.solutions
                     or right.id not in self.state.solutions
                 ):
                     return await self._error(name, "verified_candidates_required")
-                return await self._compare(left.id, right.id)
+                relation = await self._compare(left.id, right.id, comparison)
+                self.state.relationships.append(
+                    {"left": left.id, "right": right.id, **relation}
+                )
+                await self.state.event(
+                    "solution_relation", left=left.id, right=right.id, **relation
+                )
+                return relation
             case "verify_solution", VerifyArgs() as arguments:
                 identity = arguments.resolved_id
                 if (
@@ -514,7 +752,64 @@ class ToolExecutor:
             "unknowns": unknowns,
         }
 
-    async def _solve(self, trial: SolveArgs) -> dict:
+    async def retry(self, trial: SolveArgs, *, previous: dict | None = None) -> dict:
+        key = self.trial_key(trial)
+        previous = previous or next(
+            (
+                item
+                for item in self.state.hypotheses.values()
+                if item["trial_key"] == key
+            ),
+            None,
+        )
+        if not previous or (
+            previous.get("branch_status") not in {"timeout", "unresolved"}
+            and not previous.get("result", {}).get("unresolved_branches")
+        ):
+            return {"status": "error", "code": "retry_requires_unresolved_trial"}
+        # Try the same system with another exact elimination order and a higher
+        # operation ceiling. Keep the first attempt and its unresolved evidence.
+        elimination = "reverse" if trial.elimination != "reverse" else "groebner_first"
+        return await self._solve(
+            trial.model_copy(update={"elimination": elimination}),
+            retry_of=previous["id"],
+        )
+
+    async def _solve(self, trial: SolveArgs, *, retry_of: str | None = None) -> dict:
+        if (
+            self.optimized
+            and trial.degree
+            and trial.operation != "inspect"
+            and retry_of is None
+        ):
+            canonical, method = self.canonical_key(trial)
+            representative = self._planned_representative(canonical)
+            if representative is not None:
+                representative = representative.model_copy(
+                    update={"operation": trial.operation}
+                )
+                if representative != trial:
+                    result = await self._solve(representative)
+                    alias = self.alias(representative, trial, method)
+                    # A coefficient preview is expressed in the representative
+                    # basis, just like the stored proof used by a solve.
+                    await self.state.event(
+                        "hypothesis_representative_used",
+                        id=result["id"],
+                        operation=trial.operation,
+                        **alias,
+                    )
+                    return {
+                        **result,
+                        "representative_trial": representative.model_dump(
+                            exclude_defaults=True
+                        ),
+                        **(
+                            {"parameter_transport": alias["parameter_transport"]}
+                            if "parameter_transport" in alias
+                            else {}
+                        ),
+                    }
         auxiliary, degree, family = trial.auxiliary, trial.degree, trial.family
         options = self.trial_options(trial)
         hypothesis = {
@@ -536,9 +831,12 @@ class ToolExecutor:
         identity = fingerprint(hypothesis)[:24]
         if trial.operation != "solve":
             key = trial.operation + identity
-            if key in self.inspected_trials:
-                return {"status": "duplicate", "id": identity}
-            result = await self.math(
+            if key in self.state.previews or key in self.inspected_trials:
+                self.state.metrics["duplicates_prevented"] += 1
+                return self.state.previews.get(
+                    key, {"status": "duplicate", "id": identity}
+                )
+            result = await self.calculate(
                 self._solve_payload(trial), self.limits.tool_seconds
             )
             self.inspected_trials.add(key)
@@ -566,13 +864,78 @@ class ToolExecutor:
                     for part in result.get("components", [result])
                 ],
             }
+            if trial.operation == "coefficients":
+                packets = [
+                    part.get("prepared", {}).get("ast")
+                    for part in result.get("components", [result])
+                ]
+                if any(packets) and len(json.dumps(packets)) <= 128_000:
+                    cache_key = "prepared:" + self._coefficient_key(trial)
+                    self.state.previews[cache_key] = packets
+                    existing = [
+                        key
+                        for key in self.state.previews
+                        if key.startswith("prepared:")
+                    ]
+                    if len(existing) > 4:
+                        self.state.previews.pop(existing[0])
+            self.state.previews[key] = preview
             await self.state.event(
                 "hypothesis_previewed", operation=trial.operation, **preview
             )
             return preview
-        if identity in self.state.hypotheses:
-            await self.state.event("hypothesis_duplicate", id=identity)
-            return {"status": "duplicate", "id": identity}
+        canonical, method = self.canonical_key(trial)
+        previous = self.state.hypotheses.get(identity) or next(
+            (
+                item
+                for item in self.state.hypotheses.values()
+                if item.get("canonical_key") == canonical
+            ),
+            None,
+        )
+        if previous is None and self.optimized and self.state.hypotheses:
+            system_key, _ = self.canonical_key(
+                trial.model_copy(update={"elimination": "default"})
+            )
+            previous = next(
+                (
+                    item
+                    for item in self.state.hypotheses.values()
+                    if item.get("system_key") == system_key
+                    and not item.get("retry_of")
+                    and item.get("status") in {"verified", "inconsistent"}
+                    and item.get("result", {}).get("algebraic_completeness")
+                    == "resolved_within_tested_system"
+                ),
+                None,
+            )
+        if previous is not None:
+            self.state.metrics["duplicates_prevented"] += 1
+            previous_trial = (
+                SolveArgs.model_validate(previous["trial"])
+                if "trial" in previous
+                else trial
+            )
+            alias = self.alias(previous_trial, trial, method)
+            aliases = previous.setdefault("aliases", [])
+            if alias not in aliases:
+                aliases.append(alias)
+            await self.state.event("hypothesis_duplicate", id=previous["id"], **alias)
+            if not self.optimized:
+                return {"status": "duplicate", "id": previous["id"], "method": method}
+            return {
+                "status": "duplicate",
+                "id": previous["id"],
+                "method": method,
+                "reused_status": previous["status"],
+                "reference": {"kind": "hypothesis", "id": previous["id"]},
+                "candidates": previous.get("candidates", [])[:12],
+                **(
+                    {"parameter_transport": alias["parameter_transport"]}
+                    if "parameter_transport" in alias
+                    else {}
+                ),
+            }
         if family != "polynomial":
             hypothesis["family"] = family
         hypothesis.update(
@@ -580,6 +943,14 @@ class ToolExecutor:
             status="running",
             branch_status="pending",
             trial_key=self.trial_key(trial),
+            canonical_key=canonical,
+            system_key=self.canonical_key(
+                trial.model_copy(update={"elimination": "default"})
+            )[0],
+            group=trial_group(trial),
+            trial=trial.model_dump(exclude_defaults=True),
+            aliases=[],
+            **({"retry_of": retry_of} if retry_of else {}),
             auxiliary_parameters=self.auxiliary_parameters.get(auxiliary, {}),
         )
         self.state.hypotheses[identity] = hypothesis
@@ -590,13 +961,56 @@ class ToolExecutor:
             degree=degree,
             family=family,
         )
-        result = await self.math(
-            self._solve_payload(
-                trial.model_copy(update={"family": family, "auxiliary": auxiliary})
-            ),
-            self.limits.tool_seconds,
+        payload = self._solve_payload(
+            trial.model_copy(update={"family": family, "auxiliary": auxiliary})
         )
+        prepared = self.state.previews.get("prepared:" + self._coefficient_key(trial))
+        if prepared:
+            payload["prepared_systems"] = prepared
+        if retry_of:
+            previous_result = self.state.hypotheses[retry_of].get("result", {})
+            packets = [
+                self._unresolved_packet(part.get("unresolved_systems", []))
+                for part in previous_result.get("components", [previous_result])
+            ]
+            if any(packets) and len(json.dumps(packets)) <= 128_000:
+                payload["unresolved_systems"] = packets
+        seconds = self.limits.tool_seconds
+        if self.optimized and self.request.mode != "baseline":
+            estimate = self.complexity(trial)["score"]
+            history = [
+                item["cas_seconds"]
+                for item in self.state.hypotheses.values()
+                if item.get("auxiliary") == auxiliary and "cas_seconds" in item
+            ]
+            expected = sum(history) / len(history) if history else 0
+            seconds = min(seconds, max(1.0, 0.16 * estimate, 1.5 * expected))
+        if retry_of:
+            seconds = self.limits.tool_seconds
+        elif self.optimized and self.request.mode != "baseline":
+            symbolic = sum(item.mode != "fixed" for item in trial.coefficients.values())
+            if symbolic >= 2:
+                remaining_cas = self.budget()["cas_seconds"]
+                if remaining_cas is not None:
+                    seconds = min(seconds, max(1.5, remaining_cas / 3))
+        hypothesis["operation_seconds"] = seconds
+        started = monotonic()
+        try:
+            result = await self.calculate(payload, seconds)
+        except (BudgetExhausted, TimeoutError):
+            hypothesis.update(status="timeout", branch_status="timeout")
+            raise
+        hypothesis["cas_seconds"] = monotonic() - started
+        for part in result.get("components", [result]):
+            self.state.metrics["coefficient_cache_hits"] = self.state.metrics.get(
+                "coefficient_cache_hits", 0
+            ) + part.get("reused_coefficient_system", False)
+            self.state.metrics["algebraic_branches_resumed"] = self.state.metrics.get(
+                "algebraic_branches_resumed", 0
+            ) + part.get("resumed_algebraic_branches", 0)
+        previous_count = len(self.state.solutions)
         candidates = self.state.store_candidates(identity, result)
+        hypothesis["new_profiles"] = len(self.state.solutions) - previous_count
         hypothesis.update(
             status=result["status"],
             branch_status="unresolved"
@@ -605,6 +1019,25 @@ class ToolExecutor:
             result=result,
             candidates=candidates,
         )
+        if result["status"] in {"verified", "inconsistent"} and not retry_of:
+            planned = self._planned_representative(canonical)
+            if planned is not None:
+                members = [
+                    planned,
+                    *(
+                        SolveArgs.model_validate(item["trial"])
+                        for item in self._canonical.get(canonical, [])
+                    ),
+                ]
+                reused = [
+                    self.alias(trial, item, self.canonical_key(item)[1])
+                    for item in members
+                    if item != trial
+                ]
+                hypothesis["catalog_reuses"] = reused
+                self.state.metrics["catalog_results_reused"] = self.state.metrics.get(
+                    "catalog_results_reused", 0
+                ) + len(reused)
         await self.state.event(
             "hypothesis_finished",
             id=identity,
@@ -622,51 +1055,76 @@ class ToolExecutor:
             "unresolved_branches": result.get("unresolved_branches"),
         }
 
+    @staticmethod
+    def _unresolved_packet(systems: list[dict]) -> dict | None:
+        rows = []
+        for system in systems:
+            parts = []
+            for name in ("equations", "unknowns", "conditions", "relations"):
+                values = [item["ast"] for item in system[name]]
+                if not all(values):
+                    return None
+                parts.append({"op": "Tuple", "args": values})
+            rows.append({"op": "Tuple", "args": parts})
+        return {"op": "Tuple", "args": rows} if rows else None
+
+    def _coefficient_key(self, trial: SolveArgs) -> str:
+        return fingerprint(
+            self._solve_payload(
+                trial.model_copy(
+                    update={"operation": "coefficients", "elimination": "default"}
+                )
+            )
+        )
+
     def _solve_payload(self, trial: SolveArgs) -> dict:
         return {
             "action": "solve",
             "equation": self.equation,
             "auxiliary": trial.auxiliary,
             "degree": trial.degree,
+            "extend_domain": self.optimized,
             "family": trial.family,
             "auxiliary_parameters": self.auxiliary_parameters.get(trial.auxiliary, {}),
             "trial": trial.model_dump(exclude_defaults=True),
         }
 
-    async def _compare(self, left: str, right: str) -> dict:
-        if left == right:
+    async def _compare(self, left: str, right: str, options: EquivalenceArgs) -> dict:
+        if left == right and not options.specialize and not options.limit:
             return {"status": "equivalent", "method": "canonical_identity"}
+        if not options.specialize.keys() <= set(self.equation["parameters"]):
+            return {
+                "status": "unproved",
+                "reason": "specialization must name equation or phase parameters",
+            }
         lhs = self.state.solutions[left].get("solution_identity")
         rhs = self.state.solutions[right].get("solution_identity")
-        groups = ("conditions", "exclusions", "relations")
-        if (
-            lhs is None
-            or rhs is None
-            or lhs["interval"] != rhs["interval"]
-            or any(lhs[group] != rhs[group] for group in groups)
-        ):
+        if lhs is None or rhs is None or lhs["interval"] != rhs["interval"]:
             return {
                 "status": "unproved",
                 "reason": "validity domains have not been matched",
             }
-        conditions = [
-            item["ast"] for group in ("conditions", "relations") for item in lhs[group]
-        ]
-        if (
-            not lhs["profile"]["ast"]
-            or not rhs["profile"]["ast"]
-            or not all(conditions)
-        ):
+        profiles = [lhs["profile"]["ast"], rhs["profile"]["ast"]]
+        for groups in (("conditions", "relations"), ("exclusions",)):
+            for item in (lhs, rhs):
+                expressions = [expr["ast"] for group in groups for expr in item[group]]
+                if not all(expressions):
+                    return {
+                        "status": "unproved",
+                        "reason": "unsupported symbolic representation",
+                    }
+                profiles.append({"op": "Tuple", "args": expressions})
+        if not all(profiles):
             return {
                 "status": "unproved",
                 "reason": "unsupported symbolic representation",
             }
-        return await self.math(
+        return await self.calculate(
             {
-                "action": "compare",
-                "left": lhs["profile"]["ast"],
-                "right": rhs["profile"]["ast"],
-                "conditions": conditions,
+                "action": "compare_families",
+                "profiles": profiles,
+                "specialize": options.specialize,
+                "limit": options.limit,
             },
             self.limits.tool_seconds,
         )

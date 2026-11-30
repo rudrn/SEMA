@@ -84,6 +84,7 @@ class EquationSpec(DTO):
 class SearchBudget(DTO):
     run_seconds: float | None = Field(default=None, gt=0)
     tool_seconds: float | None = Field(default=None, gt=0)
+    cas_seconds: float | None = Field(default=None, gt=0)
     agent_steps: int | None = Field(default=None, ge=1)
     tool_calls: int | None = Field(default=None, ge=1)
     tokens: int | None = Field(default=None, ge=1)
@@ -135,15 +136,15 @@ class AuxiliaryParameters(DTO):
     cubic: CubicParameters | None = None
     quartic: QuarticParameters | None = None
 
-    def scalars(self) -> dict[str, dict[str, str]]:
-        config = self.model_dump(exclude_none=True)
+    def scalars(self, *, explicit_only: bool = False) -> dict[str, dict[str, str]]:
+        config = self.model_dump(exclude_none=True, exclude_unset=explicit_only)
         jacobi = config.get("jacobi", {})
         form = jacobi.pop("form", "sn")
         if "quartic" in jacobi:
             config["jacobi"] = {
                 f"p{i}": value for i, value in enumerate(jacobi["quartic"])
             }
-        elif form != "sn":
+        elif form != "sn" and not explicit_only:
             config["jacobi"] = {f"{form}_modulus": jacobi.get("m", "1/2")}
         return {
             name: {key: str(value) for key, value in parameters.items()}
@@ -162,7 +163,7 @@ class ResearchRequest(DTO):
     source: EquationSource | None = None
     schema_version: Literal[1] = 1
     equation: EquationSpec
-    mode: Literal["deterministic", "agent"] = "deterministic"
+    mode: Literal["deterministic", "baseline", "heuristic", "agent"] = "deterministic"
     report_verbosity: Literal["summary", "standard", "detailed"] = "standard"
     editorial_review: bool = False
     adaptive_search: bool = False
@@ -174,7 +175,7 @@ class ResearchRequest(DTO):
 
     auxiliary_equations: list[AuxiliaryId] = Field(
         default_factory=lambda data: (
-            ["logistic", "jacobi"] if data["mode"] == "agent" else ["logistic"]
+            ["logistic", "jacobi"] if data["mode"] != "deterministic" else ["logistic"]
         ),
         min_length=1,
         max_length=6,
@@ -182,7 +183,7 @@ class ResearchRequest(DTO):
     ansatz_families: list[AnsatzFamily] = Field(
         default_factory=lambda data: (
             ["polynomial", "log_derivative"]
-            if data["mode"] == "agent"
+            if data["mode"] != "deterministic"
             else ["polynomial"]
         ),
         min_length=1,
@@ -197,7 +198,7 @@ class ResearchRequest(DTO):
     def default_agent_expansion(cls, data: Any) -> Any:
         if (
             isinstance(data, dict)
-            and data.get("mode") == "agent"
+            and data.get("mode") in {"baseline", "heuristic", "agent"}
             and "auxiliary_equations" not in data
         ):
             return {"expand_auxiliary_search": True, **data}

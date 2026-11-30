@@ -116,7 +116,12 @@ def markdown(report: dict) -> str:
         report=report,
         solutions=solutions,
         groups=groups,
+        families=families,
+        family_indices={
+            family["id"]: index for index, family in enumerate(families, 1)
+        },
         family_count=len(groups),
+        realization_count=sum(map(len, groups)),
         algebraic_branch_count=len(verified_branches),
         verbosity=report["input"].get("report_verbosity", "standard"),
         integrated=integrated,

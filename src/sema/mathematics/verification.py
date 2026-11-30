@@ -67,8 +67,13 @@ def verify(
         denominators(phase),
         tuple(item for item in denominators(profile) if not item.has(Q)),
     )
+    derivatives = [profile]
+    order = max((sum(index) for index in equation.jets.values()), default=0)
+    for _ in range(max(order, int(nonconstant))):
+        derivatives.append(auxiliary.derivative(derivatives[-1]))
+        bounded(derivatives[-1])
     if nonconstant:
-        derivative = auxiliary.derivative(profile)
+        derivative = derivatives[1]
         conditions = conditions_unique(
             conditions,
             (
@@ -86,12 +91,11 @@ def verify(
         )
     replacements = {}
     for jet, index in equation.jets.items():
-        derivative = profile
-        for coordinate, count in zip(equation.coordinates, index, strict=True):
-            for _ in range(count):
-                derivative = phase.diff(coordinate) * auxiliary.derivative(derivative)
-                bounded(derivative)
-        replacements[jet] = derivative
+        scale = sp.prod(
+            phase.diff(coordinate) ** count
+            for coordinate, count in zip(equation.coordinates, index, strict=True)
+        )
+        replacements[jet] = derivatives[sum(index)] * scale
     original = equation.expression.subs(values, simultaneous=True)
     residual = original.xreplace(replacements)
     bounded(residual)

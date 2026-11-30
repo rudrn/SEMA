@@ -2,7 +2,7 @@ from typing import Annotated, Literal, Self
 
 from pydantic import Field, model_validator
 
-from sema.application.contracts import DTO
+from sema.application.contracts import DTO, Name, Scalar
 from sema.application.trial import SolveArgs
 
 
@@ -53,11 +53,16 @@ class ProposeArgs(DTO):
 class HypothesesArgs(DTO):
     id: CandidateID | None = None
     offset: int = Field(default=0, ge=0)
+    prioritize: CandidateID | None = None
+    priority: int = Field(default=1, ge=-3, le=3)
+    retry: bool = False
 
 
 class EquivalenceArgs(DTO):
     left: CandidateReference
     right: CandidateReference
+    specialize: dict[Name, Scalar] = Field(default_factory=dict, max_length=3)
+    limit: bool = False
 
 
 TOOLS = {
@@ -96,11 +101,11 @@ TOOLS = {
     ),
     "list_hypotheses": (
         HypothesesArgs,
-        "List coverage and pending hypotheses, or inspect unresolved systems for one trial ID.",
+        "List queue, budgets and profiling; use id to inspect unresolved systems, or prioritize with a trial_key. Set retry with id or prioritize to revisit an unresolved trial.",
     ),
     "compare_solutions": (
         EquivalenceArgs,
-        "Compare two verified candidates using the canonical profile, restrictions and domains.",
+        "Compare verified families with their real domains. An exact specialize map restricts the left family. Set limit only for a continuous limit along these parameter values.",
     ),
     "finish_research": (
         Empty,

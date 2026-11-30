@@ -1,10 +1,10 @@
-{% if solution.parameter_relations %}
+{% if solution.parameter_relations and not common_relations | default(false) %}
 Parameter relations {{ conditions(solution.parameter_relations) }}.
 {% endif %}
 {% if solution.get('auxiliary_parameter_relations') %}
 Solved auxiliary coefficients {{ conditions(solution.auxiliary_parameter_relations) }}.
 {% endif %}
 {% set validity = solution.verification.get('normalized_conditions', solution.verification.conditions) %}
-{% if validity %}
+{% if validity and not (same_conditions is defined and same_conditions.value) %}
 Conditions for validity {{ conditions(validity) }}.
 {% endif %}

@@ -39,6 +39,14 @@ class MathProcess:
         try:
             async with asyncio.timeout(timeout):
                 process = await asyncio.shield(launcher)
+                if (
+                    payload.get("action") == "solve"
+                    and payload.get("extend_domain")
+                    and timeout >= 2
+                ):
+                    # Cooperative algebra cutoff leaves a margin for evidence and
+                    # verification. The process deadline remains authoritative.
+                    payload = {**payload, "branch_seconds": timeout * 0.65}
                 output, _ = await process.communicate(json.dumps(payload).encode())
             if process.returncode == 0 and len(output) <= MAX_OUTPUT:
                 result = json.loads(output)

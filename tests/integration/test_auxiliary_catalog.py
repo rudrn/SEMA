@@ -88,7 +88,10 @@ def test_catalog_case_via_math_process(case, function, count):
     report = markdown(
         {
             "id": "test",
-            "input": request.model_dump(mode="json"),
+            "input": {
+                **request.model_dump(mode="json"),
+                "report_verbosity": "detailed",
+            },
             "status": status,
             "reason": reason,
             "research": snapshot,

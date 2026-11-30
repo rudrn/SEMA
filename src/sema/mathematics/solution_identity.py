@@ -95,6 +95,7 @@ def solution_identity(
         "relations": [
             sp.Eq(item.lhs, _rational_form(item.rhs.xreplace(fixed)), evaluate=False)
             for item in candidate["parameter_relations"]
+            if item not in candidate.get("integration_constant_relations", ())
         ],
         "conditions": sorted(normalized_conditions, key=sp.default_sort_key),
     }
@@ -107,3 +108,48 @@ def proves_same_profile(left: sp.Expr, right: sp.Expr, conditions: Conditions) -
     if difference.has(sp.tanh, sp.coth, sp.sinh, sp.cosh, sp.sin, sp.cos, sp.tan):
         difference = difference.rewrite(sp.exp)
     return zero_under(difference, conditions)
+
+
+def profile_relation(
+    left: sp.Expr,
+    right: sp.Expr,
+    source: Conditions,
+    target: Conditions,
+    source_exclusions: tuple[sp.Expr, ...],
+    target_exclusions: tuple[sp.Expr, ...],
+    specialization: dict[sp.Symbol, sp.Expr],
+    *,
+    continuity: bool = False,
+) -> str:
+    """Prove equality or inclusion on a real domain with explicit restrictions."""
+    from .conditions import normalize_constraints
+    from .equation import specialize
+
+    common = set(normalize_constraints(target))
+    inherited = set(normalize_constraints(specialize(source, specialization)))
+    if sp.S.false in inherited or not inherited <= common:
+        return "unproved"
+    if not {item.xreplace(specialization) for item in source_exclusions} <= set(
+        target_exclusions
+    ):
+        return "unproved"
+    if not proves_same_profile(left.xreplace(specialization), right, target):
+        return "unproved"
+    if continuity:
+        # A polynomial in the varied parameters is continuous throughout the
+        # matched domain when its guards and excluded points do not vary.
+        varied = tuple(specialization)
+        if (
+            not varied
+            or not left.is_polynomial(*varied)
+            or any(item.has(*varied) for item in (*source, *source_exclusions))
+        ):
+            return "unproved"
+        return "limit"
+    if (
+        specialization
+        or inherited != common
+        or set(source_exclusions) != set(target_exclusions)
+    ):
+        return "specialization"
+    return "equivalent"

@@ -1,0 +1,11 @@
+{
+  "equation": {
+    "name": "kudryashov-2022-optical-profile",
+    "kind": "ode",
+    "expression": "y2 - y + 2*y**3",
+    "dependent": "y",
+    "independent": ["z"]
+  },
+  "target_solution_types": ["nonconstant"],
+  "expand_auxiliary_search": true
+}

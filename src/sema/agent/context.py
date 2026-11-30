@@ -19,6 +19,7 @@ def compact(value: object) -> str:
 
 def prompt(tools: ToolExecutor) -> str:
     return templates.get_template("agent/researcher.md.j2").render(
+        optimized=tools.optimized,
         auxiliaries=[item["id"] for item in tools.catalog()],
         families={family for item in tools.catalog() for family in item["weights"]},
     )
@@ -75,6 +76,7 @@ def context(
         "verified_counts": dict(
             Counter(item["type"] for item in state.solutions.values())
         ),
+        **({"budget": tools.budget()} if tools.optimized else {}),
         "remaining_steps": None
         if tools.limits.agent_steps is None
         else tools.limits.agent_steps - state.agent_steps,

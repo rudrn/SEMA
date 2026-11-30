@@ -3,6 +3,7 @@ from dataclasses import dataclass
 import sympy as sp
 
 from ..equation import Conditions
+from ..profiling import Profile as Timings
 
 Q = sp.Dummy("Q", real=True)
 V = sp.Dummy("V", real=True)
@@ -148,9 +149,13 @@ class AuxiliaryEquation:
         return polynomial
 
     def coefficient_terms(
-        self, expression: sp.Expr
+        self, expression: sp.Expr, *, timings: Timings | None = None
     ) -> tuple[tuple[sp.Expr, sp.Expr], ...]:
-        normal = self.normal_form(expression)
+        if timings is None:
+            normal = self.normal_form(expression)
+        else:
+            with timings.measure("symbolic_reduction"):
+                normal = self.normal_form(expression)
         numerator = (
             normal.as_numer_denom()[0] if normal.as_numer_denom()[1].has(Q) else normal
         )

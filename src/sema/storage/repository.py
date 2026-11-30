@@ -57,7 +57,13 @@ class SQLiteRepository:
             )
         )
 
-    def create(self, request: dict, limits: dict, max_pending: int) -> dict:
+    def create(
+        self,
+        request: dict,
+        limits: dict,
+        max_pending: int,
+        checkpoint: dict | None = None,
+    ) -> dict:
         with self._write() as session:
             count = session.scalar(
                 select(func.count()).select_from(Run).where(Run.status == "pending")
@@ -70,7 +76,7 @@ class SQLiteRepository:
                 limits=limits,
                 status="pending",
                 created_at=timestamp(),
-                research={},
+                research=checkpoint or {},
                 last_event_sequence=0,
             )
             session.add(row)

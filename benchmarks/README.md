@@ -73,3 +73,95 @@ Run either input with the CLI to search offline and publish a Typst and PDF repo
 uv run sema benchmarks/kudryashov_2005_section_4.json --format pdf
 uv run sema benchmarks/kudryashov_2005_section_6.json --format pdf
 ```
+
+## Strategy comparison
+
+The seven PDE requests were run in all three modes on one frozen SEMA source
+snapshot, identified by SHA-256 prefix `4c858b55c78e` in the archived run metadata.
+Each trial allowed at most 4 seconds for a mathematical operation and two model
+turns in Agent mode. The 7-second CAS experiment allowed 40 seconds of overall
+time and used two independent agent repeats. The 12-second wall-time experiment
+used one run per mode and equation.
+
+| Common budget per PDE | Baseline families | Heuristic families | Agent families |
+|---|---:|---:|---:|
+| 7 s CAS | 36 | 48 | 48.5 |
+| 12 s wall time | 42 | 64 | 48 |
+
+The table sums canonical families across the seven equations. The first Agent
+value is the mean across the two repeats. The counts reflect proved merges and
+specializations, with general pairwise equivalence still open. At 7 seconds of
+CAS, the baseline examined 50 hypotheses, the heuristic examined 66, and the
+agent examined 65 on average. The archived results from earlier, longer runs
+provide a separate recovery check. At the same CAS budget, proved matches
+were 68 of 302 earlier verified profiles for Baseline, 48 for Heuristic, and
+50 for Agent on average. On Kuramoto–Sivashinsky the agent repeats yielded
+4 and 14 canonical families respectively.
+
+The local run archives and Typst reports are under
+`.data/experiments/optimization-equal-cas` and
+`.data/experiments/optimization-equal-wall`. Two archived runs reaching the
+wall deadline recorded `coverage_time_reserved` as the completion reason.
+The harness now labels an interrupted coverage pass as wall-time exhaustion.
+The experiment uses the verified solutions obtained before that deadline.
+The [comparison commands](../README.md#baseline-heuristic-и-agent) describe how
+to reproduce both resource controls.
+
+## Publication oracles and strategy regressions
+
+The four publication inputs contain equations and search limits. Five exact
+references, including both optical signs, live only in
+[tests/compare_publications.py](../tests/compare_publications.py). The
+comparison runs after publication of the research results. It distinguishes
+an equivalent profile, a proved specialization, a broader verified family,
+an unestablished correspondence, and a run with no verified profile. For
+the 2005 cases the comparator checks the profile in the auxiliary variables
+and the defining quartic. More general transformations may require a
+separate equivalence proof.
+
+```sh
+.venv/bin/python bin/run_benchmark.py benchmarks/{kudryashov_2005_section_4,kudryashov_2005_section_6,kudryashov_2012_fisher_profile,kudryashov_2022_optical_profile,kdv_burgers,modified_kdv_burgers,quadratic_reaction,cubic_reaction,kuramoto_sivashinsky,quadratic_diffusion,cubic_diffusion}.json --wall-seconds 55 --cas-seconds 6 --tool-seconds 4 --tool-calls 36 --agent-steps 1 --data-dir .data/experiments/followup-confirmed
+.venv/bin/python tests/compare_publications.py .data/experiments/followup-confirmed/run-reports
+```
+
+Pass `--reference` followed by earlier run archives to compare their verified
+families with the new runs. The evaluator separates proved matches and merges
+from stopped searches and unresolved algebra. A missing family with a completed
+matching trial or a reused representative is flagged for branch or
+canonicalization review. Such a flag records an unestablished correspondence.
+
+A short pilot used a 22-second wall ceiling and returned zero model tokens.
+Its Agent rows measure heuristic coverage following an LLM deadline. The
+55-second follow-up preserves the same 6-second CAS limit and allows a complete
+provider request. Use the technical events and token count to identify
+runs with model participation.
+
+### Follow-up measurement
+
+The final local comparison used 55 seconds of wall time, 6 seconds of CAS time
+and 4 seconds per operation for each request. The seven PDEs gave the following
+totals. Published-oracle recovery is measured separately on the four inputs
+from the papers.
+
+| Measure | Baseline | Heuristic |
+|---|---:|---:|
+| Canonical PDE families | 33 | 38 |
+| PDE hypotheses attempted | 43 | 39 |
+| PDE coefficient systems built | 28 | 19 |
+| Total PDE CAS time | 42.04 s | 42.04 s |
+| Total PDE research time | 45.94 s | 45.99 s |
+| Earlier families recovered or covered by a proved correspondence | 50 of 203 | 54 of 203 |
+| Published profiles recovered within the budget | 1 of 5 | 1 of 5 |
+
+Both local strategies recovered the Fisher reference. Neither established the
+remaining four correspondences under this budget. The targeted symbolic
+regressions reproduced all five profiles. The archived comparison separates
+budget omissions and unresolved algebra from matches established by
+deduplication or reparameterization.
+
+The follow-up issued 11 Agent requests to Polza. All timed out while connecting,
+with no completed model turn. A separate TLS probe timed out after TCP
+connection. The Agent archives therefore contain deterministic fallback results
+and give no estimate of live agent effectiveness. Final local data are in
+`.data/experiments/followup-local-final`. Provider attempts and their fallback
+results are in `.data/experiments/followup-confirmed`.

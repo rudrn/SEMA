@@ -1,7 +1,7 @@
 
 #let ink = rgb("#17252e")
 #let accent = rgb("#174f64")
-#set page(paper: "a4", fill: white, margin: (x: 22mm, y: 19mm), numbering: "1")
+#set page(paper: "a4", fill: white, margin: (x: 22mm, top: 19mm, bottom: 25mm), numbering: "1")
 #set text(font: "Libertinus Serif", lang: "en", size: 11pt, fill: ink)
 #set par(leading: 0.63em, spacing: 0.85em)
 #show heading.where(level: 1): set text(size: 24pt, fill: ink)
@@ -11,6 +11,7 @@
 #show heading.where(level: 3): set block(above: 1.05em, below: 0.5em, sticky: true)
 #show quote: set text(fill: accent)
 #set table(stroke: (bottom: 0.4pt + rgb("#d4dfe4")), inset: (x: 7pt, y: 5pt))
+#set table.cell(breakable: false)
 #show table.header: set text(weight: "bold")
 
 // Keep grouped factors, fractions, powers, and function arguments together.
@@ -76,13 +77,13 @@
 #show table.cell: it => {
   let body = it.body
   if body.func() == math.equation and not body.block {
-    pad(y: 5pt, layout(size => {
+    layout(size => {
       if measure(body).width <= size.width {
         body
       } else {
         wrap-math(body.body, size.width)
       }
-    }))
+    })
   } else {
     it
   }

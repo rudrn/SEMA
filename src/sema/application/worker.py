@@ -13,11 +13,12 @@ from sema.mathematics.balance import complex_amplitude_pair, dominant_balances
 from sema.mathematics.equation import InvalidEquation, UnsupportedMath
 from sema.mathematics.exposition import equation_evidence, original_latex
 from sema.mathematics.parser import parse_equation, parse_scalars
+from sema.mathematics.profiling import Profile
 from sema.mathematics.reduction import first_integral, reduce
 from sema.mathematics.search import solve_ansatz
 from sema.mathematics.simplest_equations import configure
 from sema.mathematics.simplest_equations.root import RootAuxiliary
-from sema.mathematics.solution_identity import proves_same_profile
+from sema.mathematics.solution_identity import profile_relation, proves_same_profile
 from sema.utils.serialization import decode, math_json
 
 MAX_OUTPUT = 4_000_000
@@ -33,6 +34,31 @@ def execute(payload: dict) -> dict:
         )
         equivalent = proves_same_profile(left, right, tuple(conditions))
         return {"status": "equivalent" if equivalent else "unproved"}
+    if payload["action"] == "compare_families":
+        left, right, source, target, source_exclusions, target_exclusions = decode(
+            {"op": "Tuple", "args": payload["profiles"]}
+        )
+        values = payload.get("specialize", {})
+        symbols = {item.name: item for item in left.free_symbols if not item.is_Dummy}
+        if not values.keys() <= symbols.keys():
+            return {"status": "unproved", "reason": "unknown family parameter"}
+        exact, guards = parse_scalars(
+            {key: str(value) for key, value in values.items()}, {}
+        )
+        if guards:
+            return {"status": "unproved", "reason": "conditional specialization"}
+        mapping = {symbols[key]: value for key, value in exact.items()}
+        relationship = profile_relation(
+            left,
+            right,
+            tuple(source),
+            tuple(target),
+            tuple(source_exclusions),
+            tuple(target_exclusions),
+            mapping,
+            continuity=payload.get("limit", False),
+        )
+        return {"status": relationship, "specialize": exact}
     spec = EquationSpec.model_validate(payload["equation"])
     wave = spec.traveling_wave
     equation = parse_equation(
@@ -156,6 +182,18 @@ def execute(payload: dict) -> dict:
                     "reason": "power substitution needs a polynomial basis",
                 }
             laws = tuple(RootAuxiliary.from_law(law, trial.root_degree) for law in laws)
+
+        def saved(key: str, index: int) -> sp.Tuple | None:
+            packets = payload.get(key) or []
+            if index >= len(packets) or packets[index] is None:
+                return None
+            try:
+                packet = decode(packets[index])
+            except ValueError:
+                return None
+            return packet if isinstance(packet, sp.Tuple) else None
+
+        timings = Profile()
         results = [
             solve_ansatz(
                 equation,
@@ -167,6 +205,11 @@ def execute(payload: dict) -> dict:
                 integrate_profile=trial.integrate
                 or (spec.first_integral and spec.kind == "pde"),
                 require_integral=trial.integrate,
+                timings=timings,
+                branch_seconds=payload.get("branch_seconds"),
+                extend_domain=payload.get("extend_domain", False),
+                prepared=saved("prepared_systems", index),
+                unresolved_systems=saved("unresolved_systems", index),
                 elements=tuple(
                     (item.q, item.velocity, item.log_derivative) for item in trial.basis
                 ),
@@ -176,9 +219,10 @@ def execute(payload: dict) -> dict:
                 auxiliary_parameter_names=frozenset(symbols)
                 - frozenset(spec.parameters),
             )
-            for auxiliary in laws
+            for index, auxiliary in enumerate(laws)
         ]
         statuses = {result["status"] for result in results}
+        results[0]["profiling"] = dict(timings.seconds)
         combined_status = next(
             (
                 status

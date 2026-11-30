@@ -19,11 +19,28 @@ class SolutionFamily:
     realizations: list = field(default_factory=list)
     provenance: list = field(default_factory=list)
     specialization_of: list[str] = field(default_factory=list)
+    limits_from: list[str] = field(default_factory=list)
 
 
-def collect_families(hypotheses: dict, solutions: dict) -> list[dict]:
+def collect_families(
+    hypotheses: dict, solutions: dict, relationships: list[dict] | None = None
+) -> list[dict]:
     families: dict[str, SolutionFamily] = {}
     owners: dict[str, SolutionFamily] = {}
+    aliases = {}
+
+    def representative(identity: str) -> str:
+        while identity in aliases:
+            identity = aliases[identity]
+        return identity
+
+    for relation in relationships or []:
+        left, right = (
+            representative(relation["left"]),
+            representative(relation["right"]),
+        )
+        if relation["status"] == "equivalent" and left != right:
+            aliases[max(left, right)] = min(left, right)
     for hypothesis in hypotheses.values():
         result = hypothesis.get("result", {})
         for summary, candidate in zip(
@@ -47,7 +64,8 @@ def collect_families(hypotheses: dict, solutions: dict) -> list[dict]:
             identity = hashlib.sha256(
                 json.dumps(data, sort_keys=True).encode()
             ).hexdigest()[:24]
-            candidate_id = summary["id"]
+            original_id = summary["id"]
+            candidate_id = representative(original_id)
             family = families.get(identity) or owners.get(candidate_id)
             if family is None:
                 family = SolutionFamily(identity, **data)
@@ -70,7 +88,7 @@ def collect_families(hypotheses: dict, solutions: dict) -> list[dict]:
                 )
                 owners[candidate_id] = family
             family.provenance.append(
-                {"hypothesis_id": hypothesis["id"], "candidate_id": candidate_id}
+                {"hypothesis_id": hypothesis["id"], "candidate_id": original_id}
             )
     for family in families.values():
         for general in families.values():
@@ -100,4 +118,16 @@ def collect_families(hypotheses: dict, solutions: dict) -> list[dict]:
                 )
             ):
                 family.specialization_of.append(general.id)
+    for relation in relationships or []:
+        general = owners.get(representative(relation["left"]))
+        specific = owners.get(representative(relation["right"]))
+        if not general or not specific or general is specific:
+            continue
+        if (
+            relation["status"] == "specialization"
+            and general.id not in specific.specialization_of
+        ):
+            specific.specialization_of.append(general.id)
+        if relation["status"] == "limit" and general.id not in specific.limits_from:
+            specific.limits_from.append(general.id)
     return [asdict(item) for item in families.values()]

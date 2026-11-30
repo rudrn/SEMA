@@ -109,6 +109,18 @@ def create_app(
             raise HTTPException(429, str(error)) from error
         return {"schema_version": 1, "run_id": row["id"], "status": row["status"]}
 
+    @application.post("/v1/runs/{run_id}/resume", status_code=202)
+    async def resume_run(run_id: UUID, request: Request) -> dict:
+        try:
+            row = await _manager(request).resume(str(run_id))
+        except QueueFull as error:
+            raise HTTPException(429, str(error)) from error
+        except RunConflict as error:
+            raise HTTPException(409, str(error)) from error
+        if row is None:
+            raise HTTPException(404, "run not found")
+        return {"schema_version": 1, "run_id": row["id"], "status": row["status"]}
+
     @application.get("/v1/runs/{run_id}")
     async def run_status(run_id: UUID, request: Request) -> dict:
         row = await _require(_manager(request), run_id)

@@ -1,0 +1,11 @@
+{
+  "equation": {
+    "name": "kudryashov-2012-fisher-profile",
+    "kind": "ode",
+    "expression": "y2 + 5*y1 + 6*y - 6*y**2",
+    "dependent": "y",
+    "independent": ["z"]
+  },
+  "target_solution_types": ["nonconstant"],
+  "expand_auxiliary_search": true
+}

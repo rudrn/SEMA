@@ -1,11 +1,14 @@
 from collections import deque
 from dataclasses import dataclass, field, replace
+from functools import lru_cache
+from time import monotonic
 from typing import Literal
 
 import sympy as sp
 
 from .conditions import contradicts, denominators
 from .equation import Conditions, conditions_unique, specialize
+from .profiling import Profile
 from .reduction import bounded
 
 MAX_BRANCHES = 192
@@ -94,13 +97,23 @@ class AlgebraResult:
         )
 
 
-def _normalize(branch: Branch) -> Branch:
+def _normalize_expression(expression: sp.Expr) -> tuple[sp.Expr, Conditions]:
+    bounded(expression)
+    guards = denominators(expression)
+    numerator = (
+        expression
+        if expression.is_polynomial()
+        else sp.cancel(expression).as_numer_denom()[0]
+    )
+    return sp.factor(numerator), guards
+
+
+def _normalize(branch: Branch, normalize_expression=_normalize_expression) -> Branch:
     equations = []
     conditions = branch.conditions
     for expression in branch.equations:
-        bounded(expression)
-        conditions = conditions_unique(conditions, denominators(expression))
-        expression = sp.factor(sp.cancel(expression).as_numer_denom()[0])
+        expression, guards = normalize_expression(expression)
+        conditions = conditions_unique(conditions, guards)
         _, expression = (
             expression.as_coeff_Mul() if expression != 0 else (None, expression)
         )
@@ -303,29 +316,45 @@ def solve(
     conditions: Conditions,
     *,
     prefer_groebner: bool = False,
+    profile: Profile | None = None,
+    branch_seconds: float | None = None,
+    remaining: tuple[Branch, ...] = (),
 ) -> AlgebraResult:
     """Eliminate linear equations with both pivot branches, then attempt nonlinear solving."""
-    queue = deque(
-        [_compact_rational_system(_normalize(Branch(equations, unknowns, conditions)))]
-    )
+    profile = profile or Profile()
+    normalized = lru_cache(maxsize=512)(_normalize_expression)
+    deadline = monotonic() + branch_seconds if branch_seconds is not None else None
+    if remaining:
+        queue = deque(remaining)
+    else:
+        with profile.measure("simplification"):
+            initial = _normalize(Branch(equations, unknowns, conditions), normalized)
+        with profile.measure("elimination"):
+            queue = deque([_compact_rational_system(initial)])
     result = AlgebraResult()
     for _ in range(MAX_BRANCHES):
-        if not queue:
+        if not queue or (deadline is not None and monotonic() >= deadline):
             break
-        branch = _normalize(queue.popleft())
+        with profile.measure("simplification"):
+            branch = _normalize(queue.popleft(), normalized)
         if contradicts(branch.conditions):
             result.failure("inconsistent", "incompatible algebraic conditions")
             continue
         if not branch.equations:
             result.branches.append(branch)
             continue
-        linear = _linear_branch(branch)
-        alternatives = linear if len(linear) == 1 else _factor_branch(branch) or linear
-        alternatives = alternatives or _split_nonlinear_leading(branch)
+        with profile.measure("elimination"):
+            linear = _linear_branch(branch)
+        with profile.measure("branching"):
+            alternatives = (
+                linear if len(linear) == 1 else _factor_branch(branch) or linear
+            )
+            alternatives = alternatives or _split_nonlinear_leading(branch)
         if alternatives:
             queue.extend(alternatives)
             continue
-        exact = _exact_univariate(branch)
+        with profile.measure("nonlinear"):
+            exact = _exact_univariate(branch)
         if exact is not None:
             if not exact:
                 result.failure(
@@ -335,22 +364,23 @@ def solve(
                 replace(branch, equations=()).assign(assignment) for assignment in exact
             )
             continue
-        if (
-            prefer_groebner
-            and (eliminated := _eliminate_rational_system(branch)) is not None
-        ):
-            queue.append(eliminated)
-            continue
+        if prefer_groebner:
+            with profile.measure("elimination"):
+                eliminated = _eliminate_rational_system(branch)
+            if eliminated is not None:
+                queue.append(eliminated)
+                continue
         try:
-            assignments = sp.solve(branch.equations, branch.unknowns, dict=True)
+            with profile.measure("nonlinear"):
+                assignments = sp.solve(branch.equations, branch.unknowns, dict=True)
         except (NotImplementedError, ValueError):
             assignments = []
-        if (
-            not assignments
-            and (eliminated := _eliminate_rational_system(branch)) is not None
-        ):
-            queue.append(eliminated)
-            continue
+        if not assignments:
+            with profile.measure("elimination"):
+                eliminated = _eliminate_rational_system(branch)
+            if eliminated is not None:
+                queue.append(eliminated)
+                continue
         # SymPy's generic nonlinear result can omit exceptional parameter fibers.
         result.preserve(
             branch, "nonlinear solver did not establish exhaustive coverage"
@@ -361,6 +391,9 @@ def solve(
             ):
                 continue
             queue.append(branch.assign(assignment))
+    expired = deadline is not None and monotonic() >= deadline
     for pending in queue:
-        result.preserve(pending, "algebraic branch limit")
+        result.preserve(
+            pending, "algebraic time budget" if expired else "algebraic branch limit"
+        )
     return result

@@ -101,12 +101,17 @@ class RunManager:
         for row in interrupted:
             await self._save_report(row)
 
-    async def submit(self, request: ResearchRequest) -> dict:
+    async def submit(
+        self, request: ResearchRequest, *, checkpoint: dict | None = None
+    ) -> dict:
         limits = self.settings.limits(
             request.search_budget,
             exhaustive=request.mode == "agent" and not request.expand_auxiliary_search,
         )
         payload = request.model_dump(mode="json")
+        payload["auxiliary_parameters"] = request.auxiliary_parameters.model_dump(
+            mode="json", exclude_unset=True
+        )
         if request.equation.kind == "pde" and request.equation.traveling_wave is None:
             payload["equation"].pop("traveling_wave", None)
         try:
@@ -115,9 +120,22 @@ class RunManager:
                 payload,
                 asdict(limits),
                 self.settings.max_pending_runs,
+                checkpoint,
             )
         finally:
             self._wake.set()
+
+    async def resume(self, run_id: str) -> dict | None:
+        source = await self.get(run_id)
+        if source is None:
+            return None
+        if source["status"] not in {"budget_exhausted", "interrupted", "cancelled"}:
+            raise RunConflict(
+                "only interrupted, cancelled or budget-exhausted runs can be resumed"
+            )
+        request = ResearchRequest.model_validate(source["input"])
+        checkpoint = {**source["research"], "resumed_from": run_id}
+        return await self.submit(request, checkpoint=checkpoint)
 
     async def cancel(self, run_id: str) -> dict | None:
         task = asyncio.create_task(self._cancel(run_id))
@@ -220,10 +238,14 @@ class RunManager:
                 emit,
                 self.math,
                 self.provider,
+                checkpoint=row["research"] or None,
                 draft_report=draft_report,
             )
             finished = await self.db(self.repository.finish, run_id, status, reason)
-        except Exception:
+        except Exception as error:
+            logger.error(
+                "Unexpected research error for %s (%s)", run_id, type(error).__name__
+            )
             finished = await self.db(
                 self.repository.finish, run_id, "failed", "unexpected research error"
             )
@@ -284,6 +306,7 @@ class RunManager:
         families = collect_families(
             {hypothesis["id"]: hypothesis for hypothesis in hypotheses},
             {solution["id"]: solution for solution in solutions},
+            research.get("solution_relationships"),
         )
         results = [
             part
@@ -325,8 +348,18 @@ class RunManager:
             )
             for item in statuses
         }
-        attempted_keys = {item.get("trial_key") for item in hypotheses}
+        attempted_keys = {
+            key
+            for item in hypotheses
+            for key in [
+                item.get("trial_key"),
+                *(alias["trial_key"] for alias in item.get("aliases", [])),
+            ]
+        }
+        attempted_classes = {item.get("canonical_key") for item in hypotheses}
         for trial in analysis.get("admissible_hypotheses", []):
+            if trial.get("canonical_key", "") in attempted_classes:
+                continue
             auxiliary, family, degree = (
                 trial["auxiliary"],
                 trial["family"],
@@ -367,6 +400,48 @@ class RunManager:
                 for trial in [*analysis.get("admissible_hypotheses", []), *statuses]
             )
         )
+        metrics = research.get("metrics", {})
+        discoveries = {
+            item["id"]: item for item in metrics.get("verified_discoveries", [])
+        }
+        family_discoveries = []
+        for family in families:
+            results_for_family = [
+                discoveries[item["id"]]
+                for item in family["realizations"]
+                if item["id"] in discoveries
+            ]
+            if results_for_family:
+                first = min(results_for_family, key=lambda item: item["wall_seconds"])
+                family_discoveries.append({**first, "family_id": family["id"]})
+        metrics = {
+            **metrics,
+            "attempted_hypotheses": len({item.get("trial_key") for item in hypotheses}),
+            "coefficient_systems": sum(
+                "coefficient_system" in part for part in results
+            ),
+            "solved_coefficient_systems": sum(
+                part.get("status") == "verified" for part in results
+            ),
+            "unresolved_branches": unresolved,
+            "family_discoveries": family_discoveries,
+            "catalog_results_reused": sum(
+                len(item.get("catalog_reuses", [])) for item in hypotheses
+            ),
+            "canonical_families": sum(
+                not family["specialization_of"] for family in families
+            ),
+            "verified_realizations": sum(
+                len(family["realizations"]) for family in families
+            ),
+            "time_to_first_verified_seconds": next(
+                (
+                    item["wall_seconds"]
+                    for item in metrics.get("verified_discoveries", [])
+                ),
+                None,
+            ),
+        }
         return {
             **row,
             "execution_status": row["status"],
@@ -389,7 +464,7 @@ class RunManager:
             else "not_evaluated",
             "unresolved_branches": unresolved,
             "skipped_hypotheses": skipped,
-            "research": {**research, "solution_families": families},
+            "research": {**research, "solution_families": families, "metrics": metrics},
             "events": events,
             "protocol": report_protocol(events),
             "source": source,

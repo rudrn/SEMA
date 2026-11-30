@@ -199,7 +199,7 @@ The remaining positive integer candidates {{ orders | join(', ') }} guide the ch
 
 {% else %}
 The balance analysis supplied no positive integer pole order.
-{% if research.get('hypotheses') %}
+{% if verbosity == 'detailed' and research.get('hypotheses') %}
 The ansatz weights evaluated below are separate search hypotheses within the enabled scope.
 {% endif %}
 
@@ -241,12 +241,17 @@ The search includes weights through {{ report.limits.max_degree }} and allows {{
 **Editorial overview.** {{ plain_prose(narrative.sections.method) }}
 
 {% endif %}
-{% if research.get('hypotheses') %}
+{% if verbosity == 'detailed' %}
+{% for block in research.get('hypotheses', []) | batch(12) %}
+#### Attempts {{ (loop.index0 * 12) + 1 }}–{{ loop.index0 * 12 + (block | length) }}
 
+{% set start = loop.index0 * 12 %}
 | Trial | Auxiliary equation | Ansatz | Weight | Result |
 | --- | --- | --- | ---: | --- |
-{% for trial in research.hypotheses %}
-| {{ loop.index }} | {{ code(trial.auxiliary) }}{% if trial.get('coefficients') %} (configured coefficients){% endif %} | {{ code(trial.get('family', 'polynomial')) }}{% if trial.get('basis') %} (custom basis){% endif %} | {{ trial.degree }}{% if trial.get('root_degree') %}/{{ trial.root_degree }}{% endif %} | {{ statuses.get(trial.status, trial.status) }} |
+{% for trial in block %}
+| {{ start + loop.index }} | {{ trial.auxiliary | replace('_', ' ') }}{% if trial.get('coefficients') %} (configured){% endif %} | {{ trial.get('family', 'polynomial') | replace('_', ' ') }}{% if trial.get('basis') %} (custom){% endif %} | {{ trial.degree }}{% if trial.get('root_degree') %}/{{ trial.root_degree }}{% endif %} | {{ statuses.get(trial.status, trial.status) }} |
+{% endfor %}
+
 {% endfor %}
 {% endif %}
 
@@ -259,12 +264,52 @@ The search includes weights through {{ report.limits.max_degree }} and allows {{
 
 
 {% if solutions %}
-The result contains {{ family_count }} canonical families, {{ solutions | length }} verified realizations, and {{ algebraic_branch_count }} verified algebraic branches.
+The coordinates are real. Where a phase shift occurs, it is an arbitrary shift of the real phase. Each profile is subject to its stated restrictions.
+
+The result contains {{ family_count }} canonical families, {{ realization_count }} verified realizations, and {{ algebraic_branch_count }} verified algebraic branches.
 
 {% endif %}
 {% for group in groups %}
 ### Family {{ loop.index }}
 
+{% set family = families[loop.index0] if families else {} %}
+{% for parent in family.get('specialization_of', []) %}
+This family is a specialization of Family {{ family_indices[parent] }}.
+
+{% endfor %}
+{% for parent in family.get('limits_from', []) %}
+This family is a verified continuous limit of Family {{ family_indices[parent] }}.
+
+{% endfor %}
+{% set common = group | first %}
+{% set common_relations = false %}
+{% if common.parameter_relations and group | selectattr('parameter_relations', 'equalto', common.parameter_relations) | list | length == group | length %}
+Parameter relations {{ conditions(common.parameter_relations) }}.
+
+{% set common_relations = true %}
+{% endif %}
+{% set same_conditions = namespace(value=true) %}
+{% set shared_validity = common.verification.get('normalized_conditions', common.verification.conditions) %}
+{% for member in group %}
+{% if member.verification.get('normalized_conditions', member.verification.conditions) != shared_validity %}
+{% set same_conditions.value = false %}
+{% endif %}
+{% endfor %}
+{% if shared_validity and same_conditions.value %}
+Conditions for validity {{ conditions(shared_validity) }}.
+
+{% endif %}
+{% set shared_domain = namespace(value=true) %}
+{% for member in group %}
+{% if member.get('interval') != common.get('interval') or member.get('coordinate_exclusions') != common.get('coordinate_exclusions') or member.get('implicit_auxiliary') != common.get('implicit_auxiliary') %}
+{% set shared_domain.value = false %}
+{% endif %}
+{% endfor %}
+{% if shared_domain.value and group | length > 1 %}
+{% with solution = common %}
+{% include 'report/domain.md.j2' %}
+{% endwith %}
+{% endif %}
 {% for solution in group %}
 **{{ 'Nonconstant' if solution.type == 'nonconstant' else 'Constant' }} particular solution {{ loop.index }}.**
 
@@ -280,19 +325,11 @@ Classification {{ solution.classification | map('replace', '_', ' ') | join(', '
 PDE parameters specialized to zero {{ conditions(solution.parameters.specialized) }}.
 {% endif %}
 
-{% if solution.get('id') in proof_locations %}
-Derivation and verification: {{ proof_locations[solution.id] | join("; ") }}.
+{% if verbosity == 'detailed' and solution.get('id') in proof_locations %}
+See the derivation and verification in {{ proof_locations[solution.id] | join(", ") }}.
 {% endif %}
+{% if not shared_domain.value or group | length == 1 %}
 {% include 'report/domain.md.j2' %}
-{% if not solution.get('interval') and not solution.get('coordinate_exclusions') %}
-The coordinates ${{ coordinates }}$ range over the reals.
-{% endif %}
-{% if solution.get('shift') %}
-${{ solution.shift.latex }}\in\mathbb{R}$ is an arbitrary shift in the argument of the profile.
-{% if equation.kind == 'pde' %}
-Changing this constant shifts the wave along its phase while keeping the phase coefficients fixed.
-{% endif %}
-
 {% endif %}
 {% include 'report/conditions.md.j2' %}
 
@@ -310,7 +347,7 @@ Symbolic substitution uses the chain rule, the fitted parameters and the auxilia
 
 $$\mathcal{R} \equiv 0$$
 
-The solution data retain the residual evidence and the conditions used in the proof.
+Coefficient systems, symbolic substitutions and domain evidence are available in the technical record and the detailed report.
 {% else %}
 The search produced no verified exact solutions.
 {% endif %}
@@ -325,12 +362,17 @@ Algebraic coverage **{{ report.algebraic_completeness | replace('_', ' ') }}**.
 Unresolved coefficient-system branches {{ report.unresolved_branches }}.
 {% endif %}
 {% if report.get('skipped_hypotheses') %}
+Unsearched hypotheses {{ report.skipped_hypotheses | length }}.
+{% endif %}
+{% if verbosity == 'detailed' and report.get('skipped_hypotheses') %}
+{% for block in report.skipped_hypotheses | batch(12) %}
 | Unsearched weight | Auxiliary equation | Family | Reason |
 | ---: | --- | --- | --- |
-{% for trial in report.skipped_hypotheses %}
+{% for trial in block %}
 | {{ trial.weight }}{% if trial.get('root_degree') %}/{{ trial.root_degree }}{% endif %} | {{ trial.get('auxiliary', 'Any') }}{% if trial.get('coefficients') %} (configured coefficients){% endif %} | {{ trial.get('family', 'Any') }} | {{ trial.reason | replace('_', ' ') }} |
 {% endfor %}
 
+{% endfor %}
 {% endif %}
 {% set coverage = research.get('hypothesis_coverage', {}) %}
 {% if coverage.get('planned') is not none %}
@@ -348,9 +390,16 @@ It attempted {{ coverage.exploratory_attempted }} additional exploratory trials.
 {% endif %}
 {% endif %}
 
+{% set metrics = research.get('metrics', {}) %}
+{% if metrics.get('catalog_aliases') or metrics.get('duplicates_prevented') %}
+Equivalent catalog entries removed before CAS {{ metrics.get('catalog_aliases', 0) }}.
+Catalog entries covered by completed representative results {{ metrics.get('catalog_results_reused', 0) }}.
+Duplicate tool requests served without a new computation {{ metrics.get('duplicates_prevented', 0) }}.
+{% endif %}
+
 The results concern particular solutions in the tested ansatz classes. The technical run record contains the trial log and the recorded symbolic branches.
 
-{% if verbosity != 'summary' and solutions %}
+{% if verbosity == 'detailed' and solutions %}
 
 ## Appendix. Coefficient systems and derivations
 
