@@ -1,9 +1,13 @@
 import re
 from collections import Counter
 from fractions import Fraction
+from functools import partial
+from itertools import count, islice
 
 import sympy as sp
+from sympy.printing.latex import LatexPrinter
 
+from sema.mathematics.conditions import normalize_constraints
 from sema.mathematics.exposition import jet_latex
 from sema.templating import templates
 from sema.utils.serialization import decode
@@ -65,6 +69,120 @@ def _symbol(name: str) -> str:
     return sp.latex(sp.Symbol(name))
 
 
+def _integration_constant(index: int, parameters: frozenset[str]) -> str:
+    occupied = {_symbol(parameter) for parameter in parameters}
+    available = (name for i in count(1) if (name := f"C_{{{i}}}") not in occupied)
+    return next(islice(available, index - 1, None))
+
+
+def _phase_derivative(order: int) -> str:
+    if order == 0:
+        return "y"
+    return "y_{" + ("z" * order if order <= 4 else f"z^{order}") + "}"
+
+
+class _PaperPrinter(LatexPrinter):
+    def _print_Mul(self, expr):
+        def rank(factor):
+            base = factor.as_base_exp()[0]
+            if factor.is_Number:
+                return 0
+            if base.is_Symbol and re.fullmatch(r"a\d+", base.name):
+                return 2
+            if base.is_Symbol and not (
+                base.name in {"Q", "V"} or re.fullmatch(r"y\d+", base.name)
+            ):
+                return 1
+            return 3
+
+        return super()._print_Mul(sp.Mul(*sorted(expr.args, key=rank), evaluate=False))
+
+
+def _paper_expression(
+    node: dict,
+    *,
+    ascending: bool = False,
+    root: int | None = None,
+    parameters: frozenset[str],
+) -> str:
+    try:
+        expr = decode(node["ast"]) if node.get("ast") else None
+    except ValueError:
+        expr = None
+    if expr is None:
+        return node["latex"]
+    names = {}
+    for symbol in expr.atoms(sp.Dummy):
+        if match := re.fullmatch(r"y(\d+)", symbol.name):
+            names[symbol] = _phase_derivative(int(match[1]))
+        elif symbol.name in parameters and (
+            match := re.fullmatch(r"a(\d+)", symbol.name)
+        ):
+            names[symbol] = rf"a_{{{match[1]}}}^{{(y)}}"
+        elif symbol.name == "V":
+            names[symbol] = "Q_z"
+        elif root and symbol.name == "Q":
+            names[symbol] = "R"
+    if ascending and expr.is_Add:
+
+        def degree(term):
+            order = min(
+                (
+                    int(s.name[1:])
+                    for s in term.atoms(sp.Dummy)
+                    if re.fullmatch(r"a\d+", s.name)
+                ),
+                default=None,
+            )
+            if order is not None:
+                return order
+            return sum(
+                power
+                for base, power in term.as_powers_dict().items()
+                if isinstance(base, sp.Dummy)
+                and base.name in {"Q", "V"}
+                and power.is_Integer
+            )
+
+        expr = sp.Add(*sorted(expr.args, key=degree), evaluate=False)
+    return _PaperPrinter({"order": "none", "symbol_names": names}).doprint(expr)
+
+
+def _aligned(rows: list[str]) -> str:
+    return r"\begin{aligned}" + r" \\ ".join(rows) + r"\end{aligned}"
+
+
+def _validity(items: list[dict]) -> str:
+    if not items or not all(item.get("ast") for item in items):
+        return _conditions(items)
+    try:
+        expressions = decode({"op": "Tuple", "args": [item["ast"] for item in items]})
+        reduced = normalize_constraints(tuple(expressions))
+    except ValueError:
+        return _conditions(items)
+    if sp.S.false in reduced:
+        return _conditions(items)
+    return ", ".join(f"${sp.latex(item)}$" for item in reduced if item is not sp.S.true)
+
+
+def _chain_rule(formula: str) -> str:
+    return re.sub(r"^(Y_\{\d+\}) (.+)$", r"\2 \1", formula)
+
+
+def _equation_references(document: str) -> str:
+    equations = list(re.finditer(r"(?m)^\$\$.*?\$\$", document, re.S))
+    for name in ("source", "profile"):
+        marker = f"[[equation:{name}]]"
+        start = document.find(marker)
+        if start >= 0:
+            number = next(i for i, eq in enumerate(equations, 1) if eq.start() > start)
+            document = document.replace(marker, f"({number})").replace(
+                f"[[ref:{name}]]", f"({number})"
+            )
+            equations = list(re.finditer(r"(?m)^\$\$.*?\$\$", document, re.S))
+    return document
+
+
 def _power(degree: int, weight: int) -> str:
     if not degree:
         return str(-weight)
@@ -104,25 +222,56 @@ def _balance_weight(
     return weight, weight in orders
 
 
-def _mathematical_notation(document: str) -> str:
+def _mathematical_notation(
+    document: str, parameters: frozenset[str] = frozenset()
+) -> str:
+    used = {_symbol(parameter) for parameter in parameters}
+
+    def auxiliary(base: str, index: str = "") -> str:
+        name = f"{base}_{{{index}}}" if index else base
+        if name in used:
+            name += r"^{(Q)}"
+        return name
+
     def replace_formula(match: re.Match[str]) -> str:
         formula = match[0]
         formula = re.sub(
             r"(?<![a-zA-Z])aux_?\{?(g|c|p|r)(\d+)\}?",
-            lambda symbol: f"{symbol[1]}_{{{symbol[2]}}}",
+            lambda symbol: auxiliary(symbol[1], symbol[2]),
             formula,
         )
-        formula = re.sub(r"(?<![a-zA-Z])aux([gcpr])_\{(\d+)\}", r"\1_{\2}", formula)
-        formula = re.sub(r"(?<![a-zA-Z])aux_\{([a-z])\}", r"\1", formula)
+        formula = re.sub(
+            r"(?<![a-zA-Z])aux([gcpr])_\{(\d+)\}",
+            lambda symbol: auxiliary(symbol[1], symbol[2]),
+            formula,
+        )
+        formula = re.sub(
+            r"(?<![a-zA-Z])aux_\{([a-z])\}",
+            lambda symbol: auxiliary(symbol[1]),
+            formula,
+        )
         formula = re.sub(
             r"(?<![a-zA-Z])(?:qinit|q_\{init\})(?![a-zA-Z])", "Q_{0}", formula
         )
-        formula = re.sub(r"(?<![a-zA-Z])(?:Cint|C_\{int\})(?![a-zA-Z])", "C", formula)
+        formula = re.sub(
+            r"(?<![a-zA-Z])(?:Cint|C_\{int\})(?![a-zA-Z])",
+            _integration_constant(1, parameters),
+            formula,
+        )
+        formula = formula.replace(r"\xi", "z")
+        if "V" not in used:
+            formula = re.sub(r"(?<![a-zA-Z])V(?![a-zA-Z])", "Q_z", formula)
+        formula = re.sub(
+            r"(?<![a-zA-Z])Q('{1,2})", lambda m: "Q_{" + "z" * len(m[1]) + "}", formula
+        )
+        formula = re.sub(
+            r"(?<![a-zA-Z])[yY]_\{(\d+)\}",
+            lambda jet: _phase_derivative(int(jet[1])),
+            formula,
+        )
         return re.sub(
-            r"(?<![a-zA-Z])Y_\{?(\d+)\}?",
-            lambda jet: (
-                "Y" + "'" * int(jet[1]) if int(jet[1]) <= 3 else f"Y^{{({jet[1]})}}"
-            ),
+            r"(?<![a-zA-Z])Y(?![a-zA-Z])('{1,4})?",
+            lambda jet: _phase_derivative(len(jet[1] or "")),
             formula,
         )
 
@@ -150,6 +299,7 @@ def _earlier_branch(
 
 def markdown(report: dict) -> str:
     equation = report["input"]["equation"]
+    parameters = frozenset(equation.get("parameters", []))
     solutions = sorted(
         report["research"].get("solutions", []),
         key=lambda item: item["type"] != "nonconstant",
@@ -213,7 +363,18 @@ def markdown(report: dict) -> str:
         plain_prose=_plain_prose,
         code=_code,
         conditions=_conditions,
+        validity=_validity,
+        chain_rule=_chain_rule,
         compact_profile=_compact_profile,
+        paper=partial(_paper_expression, parameters=parameters),
+        phase_derivative=_phase_derivative,
+        integration_constant=partial(_integration_constant, parameters=parameters),
+        aligned=_aligned,
+        auxiliary_title=lambda name: {
+            "weierstrass": "Weierstrass",
+            "riccati": "Riccati",
+            "jacobi": "Jacobi",
+        }.get(name, name.capitalize()),
         symbol=_symbol,
         table_math=_table_math,
         power=_power,
@@ -222,4 +383,4 @@ def markdown(report: dict) -> str:
         grouped_failures=_grouped_failures,
         jet_latex=jet_latex,
     )
-    return _mathematical_notation(rendered)
+    return _mathematical_notation(_equation_references(rendered), parameters)

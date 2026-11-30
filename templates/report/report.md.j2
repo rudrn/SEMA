@@ -21,16 +21,16 @@ Source: {{ plain_prose(origin.document) }}, equation ({{ origin.equation_number 
 
 {% endif %}
 {% endif %}
-The original equation (1) is
-
 {% if evidence %}
+The original equation [[equation:source]] is
+
 $${{ evidence.original_latex }} = 0$$
 {% else %}
 {{ code(equation.expression ~ ' = 0') }}
 {% endif %}
 
 {% if equation.assumptions %}
-The input assumptions are {{ assumptions | join(', ') }}.
+The problem is subject to {% for constraint in equation.assumptions %}{{ code(constraint) }}{{ ', ' if not loop.last else '.' }}{% endfor %}
 
 {% endif %}
 {% if equation.get('solve_for') %}
@@ -55,9 +55,15 @@ The input left the phase unspecified. {% if selected_wave.origin == 'agent' %}Th
 For a traveling-wave profile, assume that points with the same phase share the same value of ${{ symbol(equation.dependent) }}$.
 
 {% if evidence.get('generic_phase_latex') %}
-$$\xi={{ evidence.generic_phase_latex }}-{{ evidence.get('shift_latex', 'z_0') }}, \qquad {{ profile_name }}=Y(\xi)$$
+$$z={{ evidence.generic_phase_latex }}-{{ evidence.get('shift_latex', 'z_0') }}, \qquad {{ profile_name }}=y(z)$$
 
-The phase shift is an arbitrary real constant.
+Here $z_0$ is an arbitrary real shift.
+{% if analysis.get('phase') and analysis.phase.latex != evidence.generic_phase_latex %}
+
+With the phase coefficients used in this problem, this is
+
+$$z={{ analysis.phase.latex }}-{{ evidence.get('shift_latex', 'z_0') }}.$$
+{% endif %}
 
 Since the phase is linear, the chain rule gives one factor of the corresponding phase coefficient for each derivative with respect to an original coordinate.
 
@@ -65,13 +71,11 @@ Since the phase is linear, the chain rule gives one factor of the corresponding 
 | Original derivative | Chain rule with general phase coefficients | With the {{ 'selected' if selected_wave else 'input' }} coefficients |
 | --- | --- | --- |
 {% for item in evidence.reductions %}
-| {{ table_math(item.jet) }} | {{ table_math(item.chain_rule) }} | {{ table_math(item.value) }} |
+| {{ table_math(item.jet) }} | {{ table_math(item.chain_rule) }} | {{ table_math(chain_rule(item.value)) }} |
 {% endfor %}
 
 {% endif %}
-Substitute these derivatives into the original PDE to obtain the profile equation.
-
-$${{ evidence.generic_reduced_latex }} = 0$$
+The phase coefficients have the following values.
 
 | Phase coefficient | {{ 'Symbol introduced by the reduction' if selected_wave else 'Value from the request' }} | Role in the search |
 | --- | --- | --- |
@@ -86,27 +90,27 @@ The request gives `k` as {{ code(equation.traveling_wave.k) }} and `omega` as {{
 
 {% endif %}
 {% if evidence.get('reductions') %}
-Primes denote phase derivatives.
+Subscripts $z$, $zz$, and $zzz$ denote successive derivatives with respect to the traveling variable.
 
 | Original derivative | After the change of variables |
 | --- | --- |
 {% for item in evidence.reductions %}
-| {{ table_math(item.jet) }} | {{ table_math(item.value) }} |
+| {{ table_math(item.jet) }} | {{ table_math(chain_rule(item.value)) }} |
 {% endfor %}
 
 {% endif %}
 {% endif %}
 {% if not evidence.get('generic_phase_latex') %}
-$$\xi = {{ analysis.phase.latex }}, \qquad {{ profile_name }} = Y(\xi)$$
+$$z = {{ analysis.phase.latex }}, \qquad {{ profile_name }} = y(z)$$
 
 {% endif %}
 {% else %}
-Write $\xi={{ analysis.phase.latex }}-{{ evidence.get('shift_latex', 'z_0') }}$ for the shifted independent variable. Primes denote phase derivatives.
+Write $z={{ analysis.phase.latex }}-{{ evidence.get('shift_latex', 'z_0') }}$ for the shifted independent variable. Subscripts $z$, $zz$, and $zzz$ denote successive derivatives with respect to the traveling variable.
 {% endif %}
 
-The resulting profile equation (2) is
+The resulting profile equation [[equation:profile]] is
 
-$${{ evidence.get('reduced_latex') or reduced.latex }} = 0$$
+$${{ paper(reduced) }} = 0$$
 
 {% if analysis.get('conditions') %}
 Conditions on the original parameters {{ conditions(analysis.conditions) }}.
@@ -116,7 +120,7 @@ Conditions on the original parameters {{ conditions(analysis.conditions) }}.
 {% if integrated %}
 A symbolic first integral was used with an explicit integration constant.
 
-$$ {{ integrated.equation.latex }} = 0 $$
+$$ {{ paper(integrated.equation) }} = 0 $$
 
 {% elif equation.get('first_integral') %}
 The search used the original reduced ODE because no polynomial first integral was established.
@@ -129,7 +133,7 @@ The search used the original reduced ODE because no polynomial first integral wa
 The run produced no data for selecting a degree.
 
 {% else %}
-Set $s=\xi-\xi_*$ and substitute $Y\sim A s^{-p}$, where $p>0$ and the leading amplitude $A$ is complex and nonzero.
+Set $s=z-z_*$ and substitute $y\sim A s^{-p}$, where $p>0$ and the leading amplitude $A$ is complex and nonzero.
 For the leading singularity to cancel, at least two terms must have the same lowest exponent of $s$.
 
 {% set terms = evidence.get('balance_terms', []) %}
@@ -217,7 +221,7 @@ Other untested balance weights {{ scope.untested | join(', ') }}.
 
 {% endif %}
 {% for item in analysis.get('fractional_pole_orders', []) %}
-The fractional order $p={{ item.pole_order.latex }}$ suggests testing $Y=W^p$ on a suitable branch, giving order $1$ for $W$. The substitution requires a domain check before use.
+The fractional order $p={{ item.pole_order.latex }}$ suggests testing $y=W^p$ on a suitable branch, giving order $1$ for $W$. The substitution requires a domain check before use.
 
 {% endfor %}
 ## 4. Construction of exact solutions
@@ -225,11 +229,6 @@ The fractional order $p={{ item.pole_order.latex }}$ suggests testing $Y=W^p$ on
 ### Method of simplest equations
 
 {% set scope = analysis.get('admissible_hypotheses', []) %}
-Auxiliary equations {{ (scope | map(attribute='auxiliary') | unique | list or report.input.get('auxiliary_equations', [])) | join(', ') }}.
-Ansatz families {{ (scope | map(attribute='family') | unique | list or report.input.get('ansatz_families', [])) | join(', ') }}.
-{% if report.get('limits') %}
-The search includes weights through {{ report.limits.max_degree }} and allows {{ '%g' | format(report.limits.tool_seconds) }} s per mathematical operation.
-{% endif %}
 
 The auxiliary law reduces dependent monomials after substitution into the reduced equation. The coefficients of independent monomials must vanish. Jacobi functions use the parameter $m$, the square of the modulus.
 
@@ -276,7 +275,8 @@ Parameter relations {{ conditions(common.parameter_relations) }}.
 {% endif %}
 {% endfor %}
 {% if shared_validity and same_conditions.value %}
-Conditions for validity {{ conditions(shared_validity) }}.
+{% set guards = validity(shared_validity) %}
+{% if guards %}Conditions for validity {{ guards }}.{% endif %}
 
 {% endif %}
 {% set shared_metadata = namespace(specialized=true, classification=true) %}
@@ -339,7 +339,48 @@ The search returned no verified particular solutions.
 
 {% endfor %}
 
-## 6. Search coverage and limitations
+## Appendix. Search coverage and limitations
+
+### Outcomes by hypothesis
+
+{% for hypothesis in research.get('hypotheses', []) %}
+**Hypothesis {{ loop.index }}.** {{ statuses.get(hypothesis.status, hypothesis.status) }}.
+
+{% for part in hypothesis.get('result', {}).get('components', [hypothesis.get('result', {})]) %}
+{% if part.get('reason') %}
+{{ reasons.get(part.reason, part.reason) }}.
+
+{% endif %}
+{% for (state, cause), count in grouped_failures(part.get('branch_failures', [])).items() %}
+- {{ statuses.get(state, state) }} ({{ count }}). {{ reasons.get(cause, cause) }}.
+{% endfor %}
+
+{% for candidate in part.get('candidates', []) %}
+{% if candidate.verification.status != 'verified' %}
+Branch {{ loop.index }}. {{ statuses.get(candidate.verification.status, candidate.verification.status) }}. {{ reasons.get(candidate.verification.reason, candidate.verification.reason) }}.
+
+{% else %}
+{% set previous = earlier_branch(part.candidates, loop.index0, ('elimination_steps', 'omitted_eliminations', 'coefficient_relations', 'polynomial')) %}
+{% if candidate.get('elimination_steps') and not previous %}
+Elimination for branch {{ loop.index }}.
+
+{% for step in candidate.elimination_steps %}
+{{ loop.index }}. {{ algebra_actions.get(step.kind, step.kind) }}{% if step.equation is not none %} in the equation ${{ paper(step.equation) }}=0${% endif %}. This gives {{ conditions(step.relations) }}.
+{% endfor %}
+
+{% endif %}
+{% if candidate.get('omitted_eliminations') and not previous %}
+Unrecorded elimination steps {{ candidate.omitted_eliminations }}.
+
+{% endif %}
+{% endif %}
+{% endfor %}
+{% endfor %}
+{% endfor %}
+
+### Search limits and coverage
+
+
 
 Status **{{ statuses.get(status, status) }}**.
 {% if report.get('algebraic_completeness') %}

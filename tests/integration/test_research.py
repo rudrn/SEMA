@@ -80,7 +80,7 @@ def test_deterministic_worker_and_report():
             "research": state,
         }
     )
-    assert "Coefficient system" in result
+    assert "coefficient system" in result
     assert "Nonconstant" in result
 
 

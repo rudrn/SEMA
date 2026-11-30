@@ -1,10 +1,11 @@
-{% if solution.parameter_relations and not common_relations | default(false) %}
+{% if solution.parameter_relations and not common_relations | default(false) and not relations_already_shown | default(false) %}
 Parameter relations {{ conditions(solution.parameter_relations) }}.
 {% endif %}
-{% if solution.get('auxiliary_parameter_relations') %}
+{% if solution.get('auxiliary_parameter_relations') and not relations_already_shown | default(false) %}
 Solved auxiliary coefficients {{ conditions(solution.auxiliary_parameter_relations) }}.
 {% endif %}
-{% set validity = solution.verification.get('normalized_conditions', solution.verification.conditions) %}
-{% if validity and not (same_conditions is defined and same_conditions.value) %}
-Conditions for validity {{ conditions(validity) }}.
+{% set restrictions = solution.verification.get('normalized_conditions', solution.verification.conditions) %}
+{% if restrictions and not (same_conditions is defined and same_conditions.value) %}
+{% set guards = validity(restrictions) %}
+{% if guards %}Conditions for validity {{ guards }}.{% endif %}
 {% endif %}

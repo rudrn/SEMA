@@ -101,7 +101,7 @@ def test_catalog_case_via_math_process(case, function, count):
     if case in ("riccati", "jacobi", "log_derivative"):
         assert "connected open sets where" in report
     if case == "log_derivative":
-        assert "powers of $Q'/Q$" in report
+        assert "powers of $Q_{z}/Q$" in report
     if case == "jacobi_quartic":
         assert "## 4. Construction of exact solutions" in report
         assert "initial-value problem" in report

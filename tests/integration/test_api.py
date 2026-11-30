@@ -150,7 +150,7 @@ def test_http_fisher_report_and_sse_replay(tmp_path, mode):
                 "## 3. Dominant balance",
                 "## 4. Construction of exact solutions",
                 "## 5. Summary of obtained solutions",
-                "## 6. Search coverage and limitations",
+                "## Appendix. Search coverage and limitations",
             ]
             locations = [markdown_report.index(section) for section in section_order]
             assert locations == sorted(locations)
@@ -159,18 +159,18 @@ def test_http_fisher_report_and_sse_replay(tmp_path, mode):
             problem = markdown_report[locations[0] : locations[1]]
             assert "u_{xx}" in problem
             reduction = markdown_report[locations[1] : locations[2]]
-            assert r"\xi=k x + \omega t" in reduction
-            assert r"$u_{t}$ | $\omega Y'$" in reduction
-            assert r"$u_{xx}$ | $k^{2} Y''$" in reduction
+            assert r"z=k x + \omega t" in reduction
+            assert r"$u_{t}$ | $\omega y_{z}$" in reduction
+            assert r"$u_{xx}$ | $k^{2} y_{zz}$" in reduction
             assert reduction.count("Fixed by the input") == 2
-            assert r"\log\frac{1-Q}{Q}=\xi" in markdown_report
+            assert r"\log\frac{1-Q}{Q}=z" in markdown_report
             answer = markdown_report[locations[4] : locations[5]]
-            assert r"u\left(x,t\right) = \frac{1}" in answer
+            assert r"y(z) = \frac{1}" in answer
             assert "an arbitrary shift" in answer
             assert answer.count("particular solution ") == len(solutions)
             assert "$-2p = -p-2$" in markdown_report
-            assert "$Q^{4}$" in markdown_report
-            assert "$a_{2} = 1$" in markdown_report
+            assert r"\begin{aligned}" in markdown_report
+            assert "a_{2} &= 1" in markdown_report
             assert "Eliminate a variable linearly" in markdown_report
             assert "Contributions to the coefficient" in markdown_report
             assert r"\mathcal{R} \equiv 0" in markdown_report

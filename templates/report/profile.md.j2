@@ -1,4 +1,4 @@
-{% set display_profile = (solution.get('phase_profile') or solution.profile) if solution.get('phase_symbol') and solution.get('shift') else solution.profile %}
+{% set display_profile = (solution.get('phase_profile') or solution.profile) if solution.get('phase_symbol') and solution.type == 'nonconstant' else solution.profile %}
 {% set definitions, formula = compact_profile(display_profile, solution.get('phase_symbol')) %}
 {% if definitions %}
 For this profile, define the following quantities.
@@ -8,5 +8,5 @@ $$ {{ definition }} $$
 
 {% endfor %}
 {% endif %}
-$$ {{ profile_name }} = {{ formula }} $$
+$$ {{ ('y(z)' if equation.kind == 'pde' and solution.type == 'nonconstant' and solution.get('phase_profile') else profile_name) }} = {{ formula }} $$
 

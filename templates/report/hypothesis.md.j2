@@ -1,6 +1,7 @@
 {% set degree = hypothesis.degree %}
+{% set root = hypothesis.get('root_degree') %}
 {% set attempt = hypothesis.get('result', {}) %}
-### Hypothesis {{ hypothesis_number }}. {{ hypothesis.auxiliary | capitalize }}, {{ code(hypothesis.get('family','polynomial')) }}, {{ 'degree' if hypothesis.auxiliary in ['logistic', 'riccati'] else 'weight' }} $N={{ degree }}$
+### Hypothesis {{ hypothesis_number }}. {{ auxiliary_title(hypothesis.auxiliary) }} auxiliary equation with a {{ hypothesis.get('family','polynomial') | replace('_',' ') }} ansatz of {{ 'degree' if hypothesis.auxiliary in ['logistic', 'riccati'] else 'weight' }} $N={{ degree }}$
 
 {% for result in attempt.get('components', [attempt]) %}
 {% set component_number = loop.index %}
@@ -8,36 +9,19 @@
 #### Component {{ loop.index }}
 {% endif %}
 
-{% set weight, matching = balance_weight(analysis, degree, hypothesis.get('root_degree')) %}
-{% if degree %}
-{% if matching %}
-The dominant-balance analysis in Section 3 gives pole order $p={{ weight }}$, equal to the requested profile pole weight.
-{% else %}
-The requested profile pole weight is ${{ weight }}$. The recorded dominant balances do not establish this weight.
-{% endif %}
-
-{% endif %}
-Computation result **{{ statuses.get(result.get('status', hypothesis.status), result.get('status', hypothesis.status)) }}**.
-
 {% if not result.get('ansatz') %}
-The auxiliary equation, ansatz and coefficient system were not retained for this attempt.
-
-{% endif %}
-{% if result.get('reason') %}
-{{ result.reason }}
+The auxiliary equation, ansatz and derivation are unavailable for this hypothesis. See the appendix for its outcome.
 
 {% endif %}
 {% if result.get('ansatz') %}
-**Auxiliary law and ansatz.**
-
 {% if degree and result.get('defining_relation') %}
 {% if hypothesis.get('root_degree') %}
-Here $R=Q_{\mathrm{aux}}^{1/{{ hypothesis.root_degree }}}>0$ and $V=Q_{\mathrm{aux}}'$. The displayed coefficient system uses $Q$ for $R$. The phase derivative acts by $D R=V/({{ hypothesis.root_degree }}R^{ {{- hypothesis.root_degree - 1 -}} })$ and, on squared laws, $D V=P'(R^{ {{- hypothesis.root_degree -}} })/2$ for the original auxiliary polynomial $P$.
-{% else %}
-Write $V=Q'$. The auxiliary relation is
-{% endif %}
+Write $R=Q^{1/{{ hypothesis.root_degree }}}>0$. The derivative of the original auxiliary function is $Q_z={{ root }}R^{ {{- root - 1 -}} }R_z$.
 
-$${{ result.defining_relation.latex }}$$
+{% endif %}
+Consider the auxiliary differential equation
+
+$$ {{ paper(result.defining_relation, root=root) }} $$
 
 {% if result.get('auxiliary_conditions') %}
 Conditions for this auxiliary component {{ conditions(result.auxiliary_conditions) }}.
@@ -51,25 +35,43 @@ The phase definition includes the integration constant. Exponentiating and solvi
 
 $$Q(\xi)=\frac{1}{1+\exp(\xi)}.$$
 {% endif %}
-{% if hypothesis.get('root_degree') %}
-Use the transformed derivative above and the displayed algebraic relation.
-{% elif result.get('velocity_derivative') is not none %}
-The phase derivative is $D=V\,\partial_Q+\tfrac12 P'(Q)\,\partial_V$, where $V^2=P(Q)$. Reduce each power of $V^2$ using the displayed relation.
+{% if not hypothesis.get('root_degree') and hypothesis.auxiliary != 'logistic' %}
+Write $P(Q)$ for the right-hand side of the auxiliary equation. On an interval of nonconstant motion, separation of variables gives
+{% if result.get('velocity_derivative') is not none %}
+
+$$ \int_{Q_0}^{Q(z)} \frac{dq}{\sqrt{P(q)}}=\pm(z-{{ integration_constant(2) }}), \qquad P(q)>0. $$
+
 {% else %}
-The phase derivative is $D=V\,d/dQ$ with $V$ given by the displayed relation.
+
+$$ \int_{Q_0}^{Q(z)} \frac{dq}{P(q)}=z-{{ integration_constant(2) }}, \qquad P(q)\ne 0. $$
+
+{% endif %}
+Here $Q_0$ is an initial auxiliary value and ${{ integration_constant(2) }}$ is the value of $z$ at that point. Explicit realizations for the fitted parameters are given below.
 {% endif %}
 {% elif degree %}
-The computation record has no explicit auxiliary relation.
+The auxiliary differential equation is unavailable for this hypothesis.
 {% endif %}
 
-$$F({{ 'Q,V' if result.get('velocity_derivative') is not none else 'Q' }}) = {{ result.ansatz.latex }}$$
+We seek a solution in the form
 
+$$y(z) = {{ paper(result.ansatz, ascending=true, root=root) }}$$
+
+{% set weight, matching = balance_weight(analysis, degree, hypothesis.get('root_degree')) %}
+{% if degree %}
+{% if matching %}
+The dominant-balance analysis in Section 3 gives pole order $p={{ weight }}$, equal to the requested profile pole weight.
+{% else %}
+The requested profile pole weight is ${{ weight }}$. The recorded dominant balances do not establish this weight.
+{% endif %}
+
+{% endif %}
 {% if result.get('unknowns') %}
-Unknowns in the coefficient system {{ conditions(result.unknowns) }}.
+Unknowns in the coefficient system {% for item in result.unknowns %}${{ paper(item) }}${{ ', ' if not loop.last }}{% endfor %}.
 
 {% endif %}
 {% if result.get('ansatz_conditions') %}
-Conditions on the coefficient system {{ conditions(result.ansatz_conditions) }}.
+{% set guards = validity(result.ansatz_conditions) %}
+{% if guards %}Conditions on the coefficient system {{ guards }}.{% endif %}
 
 {% endif %}
 {% if result.get('family') == 'log_derivative' %}
@@ -83,21 +85,19 @@ The basis is formed from powers of $Q'/Q$. Clear its denominator only on interva
 
 {% endif %}
 
-{% if result.get('leading_condition') %}
+{% if result.get('leading_condition') and not result.get('ansatz_conditions') %}
 Condition for exact ansatz order ${{ result.leading_condition.latex }}$.
 
 {% endif %}
-**Application to profile equation (2).**
+Differentiating the ansatz and using the auxiliary equation gives
 
 {% if result.get('ansatz_derivative_steps') or result.get('ansatz_derivatives') %}
-Apply the phase derivative repeatedly to $F$.
-
 {% for derivative in result.get('ansatz_derivative_steps', []) %}
-$$D^{ {{- derivative.order -}} }F = {{ derivative.value.latex }}$$
+$${{ phase_derivative(derivative.order) }} = {{ paper(derivative.value, root=root) }}$$
 
 {% else %}
 {% for derivative in result.get('ansatz_derivatives', []) %}
-$$D^{ {{- loop.index -}} }F = {{ derivative.latex }}$$
+$${{ phase_derivative(loop.index) }} = {{ paper(derivative, root=root) }}$$
 
 {% endfor %}
 {% endfor %}
@@ -111,35 +111,39 @@ The derivation used {{ missing }} further derivatives above the display limit.
 {% if result.get('first_integral') %}
 For this hypothesis the profile equation is the first integral with its integration constant.
 
-$$ {{ result.first_integral.equation.latex }} = 0 $$
+$$ {{ paper(result.first_integral.equation) }} = 0 $$
 
 {% endif %}
 {% if result.get('substituted_profile_residual') %}
-Substitution of the derivatives above gives the following expression before collection of coefficients.
+Substituting these derivatives into the profile equation{% if reduced %} [[ref:profile]]{% endif %} gives the following expression before collection of coefficients.
 
-$$ {{ result.substituted_profile_residual.latex }} = 0 $$
+$$ {{ paper(result.substituted_profile_residual, root=root) }} = 0 $$
 
 {% elif 'coefficient_system' in result %}
 The expanded substitution before collection is absent from the record. The collected coefficients follow.
 
 {% endif %}
 {% if 'coefficient_system' in result %}
-**Coefficient system.** Substitute into the ODE, reduce using the auxiliary relation, and set each coefficient in the resulting basis to zero.
+Equating the coefficients of equal basis terms after substitution into the profile equation{% if reduced %} [[ref:profile]]{% endif %} gives the coefficient system
 
+{% if result.get('coefficient_terms') %}
+In order, the rows correspond to {% for term in result.coefficient_terms %}${{ paper(term.monomial, root=root) }}${{ ', ' if not loop.last else '.' }}{% endfor %}
+
+{% endif %}
+{% set rows = [] %}
 {% for term in result.get('coefficient_terms', []) %}
-Equation ({{ hypothesis_number }}.{{ component_number }}.{{ loop.index }}). Coefficient of ${{ term.monomial.latex }}$.
-
-$$ {{ term.value.latex }} = 0 $$
-
+{% set _ = rows.append(paper(term.value, root=root) ~ ' &= 0') %}
 {% else %}
 {% for coefficient in result.coefficient_system %}
-Equation ({{ hypothesis_number }}.{{ component_number }}.{{ loop.index }}). Coefficient of $Q^{ {{- loop.revindex0 -}} }$.
-
-$$ {{ coefficient.latex }} = 0 $$
-
+{% set _ = rows.append(paper(coefficient, root=root) ~ ' &= 0') %}
 {% endfor %}
 {% endfor %}
+{% for block in rows | batch(10) %}
+$$ {{ aligned(block) }} $$
 
+{% else %}
+Every coefficient vanishes identically.
+{% endfor %}
 {% else %}
 The computation record has no coefficient system for this component.
 
@@ -150,12 +154,12 @@ The coefficient of ${{ obstruction.monomial.latex if obstruction.get('monomial')
 
 {% endif %}
 {% if result.get('candidates') %}
-**Algebraic branches and obtained solutions.**
+Solving the resulting system gives the following branches.
 
 {% endif %}
 {% for solution in result.get('candidates', []) %}
 {% if solution.verification.status != 'verified' %}
-- Branch {{ loop.index }}. **{{ statuses.get(solution.verification.status, solution.verification.status) }}**. {{ reasons.get(solution.verification.reason, solution.verification.reason) }}.
+The admissibility of branch {{ loop.index }} was not established. See the appendix.
 {% else %}
 #### Branch {{ loop.index }}
 
@@ -164,25 +168,26 @@ The coefficient of ${{ obstruction.monomial.latex if obstruction.get('monomial')
 {% if same %}
 The coefficient equations and elimination give the same polynomial as branch {{ same }} above.
 {% else %}
-{% for step in solution.get('elimination_steps', []) if verbosity == 'detailed' or step.kind in ('factor', 'linear', 'zero_pivot', 'nonlinear') %}
-{{ loop.index }}. {{ algebra_actions.get(step.kind, step.kind) }}{% if step.equation is not none %} in the equation ${{ step.equation.latex }}=0${% endif %}. This gives {{ conditions(step.relations) }}.
+{% for step in solution.get('elimination_steps', []) if step.equation is not none and step.relations and step.equation.latex | length < 100 %}
+{% if loop.first %}
+{{ algebra_actions.get(step.kind, step.kind) }} in ${{ paper(step.equation, root=root) }}=0$ to obtain {{ conditions(step.relations) }}. The resulting coefficient and parameter relations are
+
+{% endif %}
 {% endfor %}
-{% if solution.get('elimination_steps') %}
+{% set relations = solution.get('coefficient_relations', []) + solution.get('parameter_relations', []) + solution.get('auxiliary_parameter_relations', []) %}
+{% set rows = [] %}
+{% for relation in relations %}
+{% set _ = rows.append(paper(relation) | replace(' = ', ' &= ', 1)) %}
+{% endfor %}
+{% for block in rows | unique | list | batch(10) %}
+$$ {{ aligned(block) }} $$
 
-{% endif %}
-{% if solution.get('omitted_eliminations') %}
-Omitted elimination steps {{ solution.omitted_eliminations }}.
-
-{% endif %}
-{% if solution.get('coefficient_relations') %}
-Final coefficients {{ conditions(solution.coefficient_relations) }}.
-
-{% endif %}
+{% endfor %}
 {% if solution.get('free_coefficients') %}
 Free coefficients {{ conditions(solution.free_coefficients) }}.
 
 {% endif %}
-$$F({{ 'Q,V' if result.get('velocity_derivative') is not none else 'Q' }})={{ solution.polynomial.latex }}$$
+$$y(z)={{ paper(solution.polynomial, ascending=true, root=root) }}$$
 
 {% endif %}
 {% if solution.verification.status == 'verified' %}
@@ -191,19 +196,21 @@ The auxiliary function is specified by the initial-value problem below.
 
 {% elif solution.get('auxiliary_profile') %}
 {% set auxiliary_definitions, auxiliary_formula = compact_profile((solution.get('phase_auxiliary_profile') or solution.auxiliary_profile), solution.get('phase_symbol'), 'e_') %}
-The auxiliary realization uses the following expression.
+For these parameter values, the auxiliary function is
 
 {% for definition in auxiliary_definitions %}
 $$ {{ definition }} $$
 
 {% endfor %}
-$$ Q(\xi) = {{ auxiliary_formula }} $$
+$$ {{ 'R(z)' if root else 'Q(z)' }} = {{ auxiliary_formula }} $$
 
 {% endif %}
 {% include 'report/profile.md.j2' %}
 {% endif %}
 
+{% with relations_already_shown = not same %}
 {% include 'report/conditions.md.j2' %}
+{% endwith %}
 {% include 'report/domain.md.j2' %}
 {% set proof_branch = earlier_branch(result.candidates, index, ('verification', 'polynomial', 'parameter_relations')) %}
 {% if proof_branch %}
@@ -213,15 +220,6 @@ The original-equation substitution and coefficient cancellations coincide with b
 {% endif %}
 {% endif %}
 {% endfor %}
-{% set failures = grouped_failures(result.get('branch_failures', [])) %}
-{% if failures %}
-Other algebraic branches
-
-{% for (status, reason), count in failures.items() %}
-- **{{ statuses.get(status, status) }}** ({{ count }}). {{ reasons.get(reason, reason) }}.
-{% endfor %}
-
-{% endif %}
 {% endif %}
 
 {% endfor %}

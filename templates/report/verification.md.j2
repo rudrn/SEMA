@@ -9,7 +9,7 @@ Symbolic verification **{{ statuses.get(proof.status, proof.status) }}**. Residu
 The chain rule gives the candidate's derivatives in the original coordinates.
 
 {% for item in proof.substitutions %}
-$$ {{ jet_latex(equation.dependent, equation.independent, item.orders) }} = {{ item.value.latex }} $$
+$$ {{ jet_latex(equation.dependent, equation.independent, item.orders) }} = {{ paper(item.value) }} $$
 
 {% endfor %}
 {% endif %}
@@ -21,7 +21,7 @@ The verification used {{ proof.omitted_substitutions }} additional derivative su
 {% if residual and residual.text != proof.residual.text %}
 Substituting these expressions gives the residual
 
-$$\mathcal{R} = {{ residual.latex }}$$
+$$\mathcal{R} = {{ paper(residual) }}$$
 
 {% elif not residual and proof.get('omitted_substitutions') is not none %}
 The unreduced residual exceeds the display limit.
@@ -43,7 +43,7 @@ $${{ item.sum.latex }}$$
 {% if reduced and reduced.text != proof.residual.text %}
 Reduction by the auxiliary law gives
 
-$$\mathcal{R}_{\mathrm{red}}={{ reduced.latex }}.$$
+$$\mathcal{R}_{\mathrm{red}}={{ paper(reduced) }}.$$
 
 The equalities of this branch then reduce this expression to zero.
 
