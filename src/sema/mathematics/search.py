@@ -3,7 +3,7 @@ from time import monotonic
 
 import sympy as sp
 
-from .algebraic_solver import Branch, solve
+from .algebraic_solver import Branch, EliminationStep, OperationTimer, solve
 from .conditions import denominators, normalize_constraints
 from .equation import Conditions, Equation, conditions_unique
 from .profiling import Profile as Timings
@@ -269,6 +269,7 @@ def solve_ansatz(
     require_integral: bool = False,
     timings: Timings | None = None,
     branch_seconds: float | None = None,
+    operation_timer: OperationTimer | None = None,
     verification_deadline: float | None = None,
     extend_domain: bool = False,
     prepared: sp.Tuple | None = None,
@@ -425,13 +426,21 @@ def solve_ansatz(
     remaining = []
     if unresolved_systems is not None:
         unresolved_systems = unresolved_systems.xreplace(bindings(unresolved_systems))
-        for equations, variables, guards, relations in unresolved_systems:
+        for equations, variables, guards, relations, *trace in unresolved_systems:
             remaining.append(
                 Branch(
                     tuple(equations),
                     tuple(value for value in unknowns if value in variables),
                     tuple(guards),
                     {item.lhs: item.rhs for item in relations},
+                    tuple(
+                        EliminationStep(
+                            kind.name,
+                            equation[0] if equation else None,
+                            tuple(restrictions),
+                        )
+                        for kind, equation, restrictions in (trace[0] if trace else ())
+                    ),
                 )
             )
     algebra = solve(
@@ -441,6 +450,7 @@ def solve_ansatz(
         prefer_groebner=elimination == "groebner_first",
         profile=timings,
         branch_seconds=branch_seconds,
+        operation_timer=operation_timer,
         remaining=tuple(remaining),
     )
     candidates = []

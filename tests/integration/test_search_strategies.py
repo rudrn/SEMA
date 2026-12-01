@@ -75,7 +75,7 @@ def test_coverage_gives_each_auxiliary_a_balanced_turn_and_reserves_time():
         "quartic",
     }
     assert all(weight == 2 for _, weight, _ in attempts)
-    assert attempts[0][2] <= 2
+    assert 1.5 < attempts[0][2] <= 2
     assert [name for name, _, _ in attempts] == [
         name for name, _, _ in asyncio.run(run())
     ]
@@ -454,7 +454,8 @@ def test_removable_auxiliary_zero_is_not_a_pole_of_the_solution():
     )
 
 
-def test_resume_only_the_saved_symbolic_branch():
+@pytest.mark.parametrize("with_trace", [False, True])
+def test_resume_only_the_saved_symbolic_branch(with_trace):
     a0, a1 = (sp.Dummy(name, real=True) for name in ("a0", "a1"))
     packet = math_json(
         sp.Tuple(
@@ -466,6 +467,26 @@ def test_resume_only_the_saved_symbolic_branch():
             )
         )
     )["ast"]
+    if with_trace:
+        packet = ToolExecutor._unresolved_packet(
+            math_json(
+                [
+                    {
+                        "equations": (a0, a1 - 1),
+                        "unknowns": (a0, a1),
+                        "conditions": (sp.Ne(a1, 0),),
+                        "relations": (),
+                        "elimination_steps": [
+                            {
+                                "kind": "factor",
+                                "equation": a0 * (a1 - 1),
+                                "relations": (sp.Eq(a0, 0),),
+                            }
+                        ],
+                    }
+                ]
+            )
+        )
     result = execute(
         {
             "action": "solve",
@@ -485,6 +506,11 @@ def test_resume_only_the_saved_symbolic_branch():
     assert result["resumed_algebraic_branches"] == 1
     assert result["status"] == "verified"
     assert all(item["verification"]["residual"] == 0 for item in result["candidates"])
+    if with_trace:
+        assert all(
+            item["elimination_steps"][0]["kind"] == "factor"
+            for item in result["candidates"]
+        )
 
 
 def test_held_out_nonlinear_pde_recovers_exact_stationary_wave():

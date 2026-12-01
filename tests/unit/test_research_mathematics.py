@@ -24,6 +24,39 @@ def test_pivot_branches_and_denominator_guards():
     assert not solve(((x - 1) ** 2 / (x - 1),), (x,), (sp.Ne(x, 1),)).branches
 
 
+def test_exact_univariate_subsystem_back_substitutes_every_root(monkeypatch):
+    x, y, free = sp.symbols("x y free", real=True)
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("This triangular system needs no general solver")
+
+    monkeypatch.setattr(sp, "solve", forbidden)
+    result = solve((x**2 - 2, x**2 + y**2 - 3), (x, y, free), ())
+    assert not result.unresolved
+    assert {(item.values[x], item.values[y]) for item in result.branches} == {
+        (x_value, y_value)
+        for x_value in (-sp.sqrt(2), sp.sqrt(2))
+        for y_value in (-1, 1)
+    }
+    assert all(item.unknowns == (free,) for item in result.branches)
+
+
+def test_timed_out_branch_retains_trace_and_verified_sibling(monkeypatch):
+    x, parameter = sp.symbols("x parameter", real=True)
+
+    def time_out(*args, **kwargs):
+        raise TimeoutError
+
+    monkeypatch.setattr(sp, "solve", time_out)
+    result = solve(((x - 1) * (x**2 + parameter),), (x,), ())
+    assert [item.values[x] for item in result.branches] == [1]
+    assert len(result.unresolved) == 1
+    branch = result.unresolved[0]
+    assert branch["reason"] == "algebraic operation timed out"
+    assert branch["equations"] == (parameter + x**2,)
+    assert branch["elimination_steps"][0]["kind"] == "factor"
+
+
 def test_algebraic_root_round_trip_and_inconsistency():
     x = sp.Symbol("x", real=True)
     polynomial = x**5 - x - 1

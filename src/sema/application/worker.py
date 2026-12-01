@@ -1,7 +1,10 @@
 """Entry point for bounded mathematical work. Stdin and stdout carry JSON."""
 
 import json
+import signal
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import asdict, replace
 from time import monotonic
 
@@ -10,6 +13,7 @@ from pydantic import ValidationError
 
 from sema.application.contracts import EquationSpec
 from sema.application.trial import FixedCoefficient, SolveArgs
+from sema.mathematics.algebraic_solver import OperationTimer
 from sema.mathematics.balance import complex_amplitude_pair, dominant_balances
 from sema.mathematics.equation import InvalidEquation, UnsupportedMath
 from sema.mathematics.exposition import equation_evidence, original_latex
@@ -25,7 +29,27 @@ from sema.utils.serialization import decode, math_json
 MAX_OUTPUT = 4_000_000
 
 
-def execute(payload: dict) -> dict:
+@contextmanager
+def operation_timer(seconds: float) -> Iterator[None]:
+    if seconds <= 0:
+        raise TimeoutError("algebraic operation deadline reached")
+    if not hasattr(signal, "setitimer"):
+        yield
+        return
+
+    def expire(*_):
+        raise TimeoutError("algebraic operation deadline reached")
+
+    previous = signal.signal(signal.SIGALRM, expire)
+    try:
+        signal.setitimer(signal.ITIMER_REAL, seconds)
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
+
+
+def execute(payload: dict, *, timer: OperationTimer | None = None) -> dict:
     if payload["action"] == "compare":
         left, right, *conditions = decode(
             {
@@ -217,6 +241,7 @@ def execute(payload: dict) -> dict:
                 if "branch_seconds" in payload
                 else None,
                 verification_deadline=verification_deadline,
+                operation_timer=timer,
                 extend_domain=payload.get("extend_domain", False),
                 prepared=saved("prepared_systems", index),
                 unresolved_systems=saved("unresolved_systems", index),
@@ -277,8 +302,20 @@ def execute(payload: dict) -> dict:
 
 def main() -> None:
     try:
-        result = execute(json.load(sys.stdin))
+        result = execute(json.load(sys.stdin), timer=operation_timer)
         output = json.dumps(math_json(result), ensure_ascii=False, allow_nan=False)
+        if len(output.encode()) > MAX_OUTPUT:
+            omitted = 0
+            for component in result.get("components", [result]):
+                for branch in component.get("unresolved_systems", []):
+                    if branch.pop("elimination_steps", None):
+                        omitted += 1
+            if omitted:
+                # The residual equations, guards and substitutions remain resumable.
+                result["omitted_unresolved_traces"] = omitted
+                output = json.dumps(
+                    math_json(result), ensure_ascii=False, allow_nan=False
+                )
         if len(output.encode()) > MAX_OUTPUT:
             raise UnsupportedMath("artifact exceeds the output size limit")
     except UnsupportedMath as error:

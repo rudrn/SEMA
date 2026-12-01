@@ -15,6 +15,7 @@ import pytest
 import sympy as sp
 
 from sema.application.contracts import ResearchRequest, SearchBudget
+from sema.application.process import MathProcess
 from sema.application.research import conduct
 from sema.application.worker import execute
 from sema.bootstrap import running_manager
@@ -42,9 +43,50 @@ CASES = (
 BENCHMARKS = Path(__file__).resolve().parents[1] / "benchmarks"
 
 
+def test_ks_cubic_riccati_worker_recovers_all_dispersion_branches():
+    spec = request_for("kuramoto_sivashinsky").equation
+    result = asyncio.run(
+        MathProcess()(
+            {
+                "action": "solve",
+                "equation": spec.model_dump(),
+                "auxiliary": "riccati",
+                "degree": 3,
+                "extend_domain": True,
+            },
+            6,
+        )
+    )
+    assert result["status"] == "verified"
+    assert result["unresolved_branches"] == 0
+    recovered = set()
+    for candidate in result["candidates"]:
+        assert candidate["verification"]["status"] == "verified"
+        profile = decode(candidate["profile"]["ast"])
+        check_parameterized_pde(spec, candidate, profile)
+        relations = {
+            entry.lhs.name: entry.rhs
+            for entry in (
+                decode(node["ast"]) for node in candidate["parameter_relations"]
+            )
+        }
+        recovered.add(
+            (sp.simplify(relations["sigma"]), sp.simplify(relations["k"] ** 2))
+        )
+    assert recovered == {
+        (0, sp.Rational(11, 76)),
+        *((sign * 4, sp.Rational(1, 4)) for sign in (-1, 1)),
+        *((sign * 12 / sp.sqrt(47), sp.Rational(1, 188)) for sign in (-1, 1)),
+        *((sign * 16 / sp.sqrt(73), sp.Rational(1, 292)) for sign in (-1, 1)),
+    }
+
+
 def test_scientific_notation_and_long_formula_layout():
     text = r"$$Y_{3} = aux_{g2} Y_{1} + auxc_{0} + q_{init} + Cint$$"
-    assert _mathematical_notation(text) == "$$y_{zzz} = g_{2} y_{z} + c_{0} + Q_{0} + C_{1}$$"
+    assert (
+        _mathematical_notation(text)
+        == "$$y_{zzz} = g_{2} y_{z} + c_{0} + Q_{0} + C_{1}$$"
+    )
     terms = " + ".join("x^2" for _ in range(60))
     typst = render_typst(f"$$ {terms} $$".encode())
     check = (

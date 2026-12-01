@@ -41,7 +41,7 @@ class MathProcess:
                 process = await asyncio.shield(launcher)
                 if (
                     payload.get("action") == "solve"
-                    and payload.get("extend_domain")
+                    and payload.get("trial", {}).get("operation", "solve") == "solve"
                     and timeout >= 2
                 ):
                     # Cooperative algebra cutoff leaves a margin for evidence and

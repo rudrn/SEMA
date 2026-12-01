@@ -1000,12 +1000,17 @@ class ToolExecutor:
             payload["prepared_systems"] = prepared
         if retry_of:
             previous_result = self.state.hypotheses[retry_of].get("result", {})
-            packets = [
-                self._unresolved_packet(part.get("unresolved_systems", []))
-                for part in previous_result.get("components", [previous_result])
-            ]
-            if any(packets) and len(json.dumps(packets)) <= 128_000:
-                payload["unresolved_systems"] = packets
+            components = previous_result.get("components", [previous_result])
+            for include_trace in (True, False):
+                packets = [
+                    self._unresolved_packet(
+                        part.get("unresolved_systems", []), include_trace=include_trace
+                    )
+                    for part in components
+                ]
+                if any(packets) and len(json.dumps(packets)) <= 128_000:
+                    payload["unresolved_systems"] = packets
+                    break
         seconds = self.limits.tool_seconds
         if self.optimized and self.request.mode != "baseline":
             estimate = self.complexity(trial)["score"]
@@ -1020,7 +1025,14 @@ class ToolExecutor:
             seconds = self.limits.tool_seconds
         elif self.optimized and self.request.mode != "baseline":
             remaining = self.budget()
-            available = min(value for value in remaining.values() if value is not None)
+            available = min(
+                (
+                    remaining[key]
+                    for key in ("wall_seconds", "cas_seconds")
+                    if remaining[key] is not None
+                ),
+                default=float("inf"),
+            )
             pending_auxiliaries = {item["auxiliary"] for item in self.pending_trials()}
             attempted_auxiliaries = {
                 item["auxiliary"]
@@ -1086,7 +1098,9 @@ class ToolExecutor:
         }
 
     @staticmethod
-    def _unresolved_packet(systems: list[dict]) -> dict | None:
+    def _unresolved_packet(
+        systems: list[dict], *, include_trace: bool = True
+    ) -> dict | None:
         rows = []
         for system in systems:
             parts = []
@@ -1095,6 +1109,35 @@ class ToolExecutor:
                 if not all(values):
                     return None
                 parts.append({"op": "Tuple", "args": values})
+            trace = []
+            for step in system.get("elimination_steps", []) if include_trace else ():
+                equation = step["equation"]
+                conditions = [item["ast"] for item in step["relations"]]
+                if (equation is not None and not equation["ast"]) or not all(
+                    conditions
+                ):
+                    break
+                trace.append(
+                    {
+                        "op": "Tuple",
+                        "args": [
+                            {
+                                "op": "symbol",
+                                "name": step["kind"],
+                                "real": False,
+                                "nonzero": False,
+                            },
+                            {
+                                "op": "Tuple",
+                                "args": [equation["ast"]]
+                                if equation is not None
+                                else [],
+                            },
+                            {"op": "Tuple", "args": conditions},
+                        ],
+                    }
+                )
+            parts.append({"op": "Tuple", "args": trace})
             rows.append({"op": "Tuple", "args": parts})
         return {"op": "Tuple", "args": rows} if rows else None
 

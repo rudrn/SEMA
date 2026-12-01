@@ -1,4 +1,6 @@
 from collections import deque
+from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from time import monotonic
@@ -12,6 +14,7 @@ from .profiling import Profile
 from .reduction import bounded
 
 MAX_BRANCHES = 192
+type OperationTimer = Callable[[float], AbstractContextManager[None]]
 type BranchStatus = Literal[
     "verified", "inconsistent", "unresolved", "timeout", "unsupported"
 ]
@@ -87,6 +90,14 @@ class AlgebraResult:
                 "status": "unresolved",
                 "reason": reason,
                 "equations": branch.equations,
+                "elimination_steps": [
+                    {
+                        "kind": step.kind,
+                        "equation": step.equation,
+                        "relations": step.relations,
+                    }
+                    for step in branch.steps
+                ],
                 "unknowns": branch.unknowns,
                 "conditions": branch.conditions,
                 "relations": tuple(
@@ -170,7 +181,7 @@ def _linear_branch(branch: Branch) -> list[Branch]:
             for unknown in branch.unknowns
             if equation.has(unknown)
         ),
-        key=lambda pair: (sp.count_ops(pair[0]), sp.default_sort_key(pair[1])),
+        key=lambda pair: sp.count_ops(pair[0]),
     )
     symbolic = None
     for equation, unknown in pairs:
@@ -270,29 +281,38 @@ def _compact_rational_system(branch: Branch) -> Branch:
     )
 
 
-def _exact_univariate(branch: Branch) -> list[dict[sp.Symbol, sp.Expr]] | None:
-    symbols = set().union(*(item.free_symbols for item in branch.equations))
-    if len(symbols) != 1 or not symbols.issubset(branch.unknowns):
-        return None
-    (symbol,) = symbols
-    try:
-        polynomials = [sp.Poly(item, symbol, domain=sp.QQ) for item in branch.equations]
-    except (sp.PolynomialError, sp.CoercionFailed):
-        return None
-    if max(poly.degree() for poly in polynomials) > 16:
-        return None
-    common = polynomials[0]
-    for polynomial in polynomials[1:]:
-        common = common.gcd(polynomial)
-    return [{symbol: root} for root, _ in common.real_roots(multiple=False)]
+def _exact_univariate(branch: Branch) -> list[Branch] | None:
+    for symbol in branch.unknowns:
+        equations = tuple(
+            item for item in branch.equations if item.free_symbols == {symbol}
+        )
+        if not equations:
+            continue
+        try:
+            polynomials = [sp.Poly(item, symbol, domain=sp.QQ) for item in equations]
+        except (sp.PolynomialError, sp.CoercionFailed):
+            continue
+        if max(poly.degree() for poly in polynomials) > 16:
+            continue
+        common = polynomials[0]
+        for polynomial in polynomials[1:]:
+            common = common.gcd(polynomial)
+        rest = replace(
+            branch,
+            equations=tuple(item for item in branch.equations if item not in equations),
+        )
+        return [
+            rest.assign({symbol: root}) for root, _ in common.real_roots(multiple=False)
+        ]
+    return None
 
 
 def _eliminate_rational_system(branch: Branch) -> Branch | None:
     """Retry small rational systems with a lexicographic elimination basis."""
-    if any(step.kind == "groebner" for step in branch.steps):
+    if branch.steps and branch.steps[-1].kind == "groebner":
         return None
     symbols = set().union(*(item.free_symbols for item in branch.equations))
-    if not (2 <= len(symbols) <= 5 and 1 <= len(branch.equations) <= 12):
+    if not (2 <= len(symbols) <= 5 and 1 <= len(branch.equations) <= 24):
         return None
     variables = tuple(symbol for symbol in branch.unknowns if symbol in symbols)
     if len(variables) != len(symbols):
@@ -319,69 +339,97 @@ def solve(
     profile: Profile | None = None,
     branch_seconds: float | None = None,
     remaining: tuple[Branch, ...] = (),
+    operation_timer: OperationTimer | None = None,
 ) -> AlgebraResult:
-    """Eliminate linear equations with both pivot branches, then attempt nonlinear solving."""
+    """Visit exact branches before attempting general nonlinear elimination."""
     profile = profile or Profile()
     normalized = lru_cache(maxsize=512)(_normalize_expression)
     deadline = monotonic() + branch_seconds if branch_seconds is not None else None
-    if remaining:
-        queue = deque(remaining)
-    else:
-        with profile.measure("simplification"):
-            initial = _normalize(Branch(equations, unknowns, conditions), normalized)
-        with profile.measure("elimination"):
-            queue = deque([_compact_rational_system(initial)])
+    operation_seconds = max(0.1, (branch_seconds or 0) / 4)
+    queue = deque(remaining or (Branch(equations, unknowns, conditions),))
+    fallback: deque[Branch] = deque()
     result = AlgebraResult()
+
+    def operation() -> AbstractContextManager[None]:
+        if deadline is None or operation_timer is None:
+            return nullcontext()
+        return operation_timer(min(deadline - monotonic(), operation_seconds))
+
     for _ in range(MAX_BRANCHES):
-        if not queue or (deadline is not None and monotonic() >= deadline):
+        if not (queue or fallback) or (
+            deadline is not None and monotonic() >= deadline
+        ):
             break
-        with profile.measure("simplification"):
-            branch = _normalize(queue.popleft(), normalized)
-        if contradicts(branch.conditions):
-            result.failure("inconsistent", "incompatible algebraic conditions")
-            continue
-        if not branch.equations:
-            result.branches.append(branch)
-            continue
-        with profile.measure("elimination"):
-            linear = _linear_branch(branch)
-        with profile.measure("branching"):
-            alternatives = (
-                linear if len(linear) == 1 else _factor_branch(branch) or linear
-            )
-            alternatives = alternatives or _split_nonlinear_leading(branch)
-        if alternatives:
-            queue.extend(alternatives)
-            continue
-        with profile.measure("nonlinear"):
-            exact = _exact_univariate(branch)
-        if exact is not None:
-            if not exact:
-                result.failure(
-                    "inconsistent", "polynomial system has no common real root"
-                )
-            queue.extend(
-                replace(branch, equations=()).assign(assignment) for assignment in exact
-            )
-            continue
-        if prefer_groebner:
-            with profile.measure("elimination"):
-                eliminated = _eliminate_rational_system(branch)
-            if eliminated is not None:
-                queue.append(eliminated)
-                continue
+        staged = bool(queue)
+        branch = (queue if staged else fallback).popleft()
+        if staged and not branch.steps:
+            try:
+                with operation(), profile.measure("elimination"):
+                    branch = _compact_rational_system(branch)
+            except TimeoutError:
+                # The optional preconditioner leaves the original equations intact.
+                pass
         try:
-            with profile.measure("nonlinear"):
-                assignments = sp.solve(branch.equations, branch.unknowns, dict=True)
-        except (NotImplementedError, ValueError):
-            assignments = []
-        if not assignments:
-            with profile.measure("elimination"):
-                eliminated = _eliminate_rational_system(branch)
-            if eliminated is not None:
-                queue.append(eliminated)
-                continue
-        # SymPy's generic nonlinear result can omit exceptional parameter fibers.
+            with operation():
+                if staged:
+                    with profile.measure("simplification"):
+                        branch = _normalize(branch, normalized)
+                    if contradicts(branch.conditions):
+                        result.failure(
+                            "inconsistent", "incompatible algebraic conditions"
+                        )
+                        continue
+                    if not branch.equations:
+                        result.branches.append(branch)
+                        continue
+                    with profile.measure("elimination"):
+                        linear = _linear_branch(branch)
+                    with profile.measure("branching"):
+                        # A constant-pivot substitution preserves all factor branches
+                        # and can collapse redundant products before they are split.
+                        alternatives = (
+                            linear
+                            if len(linear) == 1
+                            else _factor_branch(branch) or linear
+                        )
+                        alternatives = alternatives or _split_nonlinear_leading(branch)
+                    if alternatives:
+                        queue.extend(alternatives)
+                        continue
+                    with profile.measure("nonlinear"):
+                        exact = _exact_univariate(branch)
+                    if exact is not None:
+                        if not exact:
+                            result.failure(
+                                "inconsistent",
+                                "polynomial subsystem has no common real root",
+                            )
+                        queue.extend(exact)
+                        continue
+                    fallback.append(branch)
+                    continue
+                ordered = (
+                    replace(branch, unknowns=branch.unknowns[::-1])
+                    if prefer_groebner
+                    else branch
+                )
+                with profile.measure("elimination"):
+                    eliminated = _eliminate_rational_system(ordered)
+                if eliminated is not None:
+                    queue.append(eliminated)
+                    continue
+                with profile.measure("nonlinear"):
+                    assignments = sp.solve(
+                        ordered.equations, ordered.unknowns, dict=True
+                    )
+        except TimeoutError:
+            result.preserve(branch, "algebraic operation timed out")
+            continue
+        except (NotImplementedError, ValueError, sp.PolynomialError):
+            result.preserve(branch, "symbolic elimination could not resolve the branch")
+            continue
+        # The generic solver supplies candidates, without certifying coverage of
+        # exceptional parameter fibers.
         result.preserve(
             branch, "nonlinear solver did not establish exhaustive coverage"
         )
@@ -392,7 +440,7 @@ def solve(
                 continue
             queue.append(branch.assign(assignment))
     expired = deadline is not None and monotonic() >= deadline
-    for pending in queue:
+    for pending in (*queue, *fallback):
         result.preserve(
             pending, "algebraic time budget" if expired else "algebraic branch limit"
         )
