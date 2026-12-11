@@ -1,6 +1,6 @@
 [build-system]
-requires = ["hatchling>=1.27,<2"]
-build-backend = "hatchling.build"
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
 
 [project]
 name = "sema"
@@ -27,9 +27,26 @@ sema = "sema.cli:main"
 [dependency-groups]
 dev = ["pytest>=8.4,<10", "ruff>=0.11,<1"]
 
-[tool.hatch.build.targets.wheel]
-packages = ["src/sema"]
-force-include = { "templates" = "sema/templates" }
+[tool.setuptools]
+packages = [
+    "sema",
+    "sema.agent",
+    "sema.api",
+    "sema.application",
+    "sema.llm",
+    "sema.mathematics",
+    "sema.mathematics.simplest_equations",
+    "sema.reporting",
+    "sema.storage",
+    "sema.templates",
+    "sema.tools",
+    "sema.utils",
+]
+package-dir = { sema = "src", "sema.templates" = "templates" }
+include-package-data = false
+
+[tool.setuptools.package-data]
+"sema.templates" = ["agent/*.j2", "report/*.j2", "report/*.typ"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -39,3 +56,6 @@ target-version = "py312"
 
 [tool.ruff.lint]
 select = ["E4", "E7", "E9", "F", "I"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["sema"]

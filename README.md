@@ -18,6 +18,8 @@ SEMA автоматизирует поиск **частных точных ре�
 
 Нужны Python 3.12 или новее и `uv`. Выполняйте команды из корня репозитория. `uv sync --locked` устанавливает зависимости из `uv.lock`, включая Pandoc и Typst для локальной сборки PDF.
 
+Если виртуальное окружение создано до переноса исходников из `src/sema/` в `src/`, выполните один раз `uv sync --locked --reinstall-package sema`.
+
 ```sh
 uv sync --locked
 uv run sema benchmarks/fisher.json
@@ -442,10 +444,10 @@ docker run --rm -p 127.0.0.1:8000:8000 -v sema-data:/data \
 
 | Путь | Ответственность |
 | --- | --- |
-| `src/sema/mathematics/` | Ограниченный парсер, редукция, баланс, анзац и проверка |
-| `src/sema/agent/`, `src/sema/tools/` | Стратегии, инструменты, лимиты и журнал действий |
-| `src/sema/application/`, `src/sema/storage/` | Планировщик, дочерние процессы, SQLite и версии протоколов |
-| `src/sema/reporting/`, `templates/` | Подготовка данных и шаблоны Markdown и PDF |
+| `src/mathematics/` | Ограниченный парсер, редукция, баланс, анзац и проверка |
+| `src/agent/`, `src/tools/` | Стратегии, инструменты, лимиты и журнал действий |
+| `src/application/`, `src/storage/` | Планировщик, дочерние процессы, SQLite и версии протоколов |
+| `src/reporting/`, `templates/` | Подготовка данных и шаблоны Markdown и PDF |
 | `benchmarks/` | Воспроизводимые постановки |
 | `tests/` | Символьные проверки, тесты агента и HTTP |
 

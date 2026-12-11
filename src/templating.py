@@ -7,7 +7,7 @@ _BUNDLED_TEMPLATES = _PACKAGE_DIR / "templates"
 TEMPLATE_ROOT = (
     _BUNDLED_TEMPLATES
     if _BUNDLED_TEMPLATES.is_dir()
-    else _PACKAGE_DIR.parents[1] / "templates"
+    else _PACKAGE_DIR.parent / "templates"
 )
 
 templates = Environment(

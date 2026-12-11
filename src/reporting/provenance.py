@@ -24,7 +24,7 @@ def _git(root: Path, *arguments: str) -> str | None:
 
 
 def source_provenance() -> dict[str, str | bool | None]:
-    root = PACKAGE_ROOT.parent.parent
+    root = PACKAGE_ROOT.parent
     in_checkout = (root / ".git").exists()
     files = {
         "sema/" + path.relative_to(PACKAGE_ROOT).as_posix(): path
@@ -64,7 +64,7 @@ def source_provenance() -> dict[str, str | bool | None]:
             "--porcelain",
             "--untracked-files=normal",
             "--",
-            "src/sema",
+            "src",
             "templates",
             "bin",
             "pyproject.toml",
