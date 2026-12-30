@@ -1,0 +1,14 @@
+{
+  "equation": {
+    "kind": "ode",
+    "dependent": "y",
+    "independent": [
+      "z"
+    ],
+    "expression": "y2 + 3*y1 + 2*y - 2*y**3"
+  },
+  "target_solution_types": [
+    "nonconstant"
+  ],
+  "expand_auxiliary_search": true
+}

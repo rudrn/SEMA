@@ -120,7 +120,7 @@ and the defining quartic. More general transformations may require a
 separate equivalence proof.
 
 ```sh
-.venv/bin/python bin/run_benchmark.py benchmarks/{kudryashov_2005_section_4,kudryashov_2005_section_6,kudryashov_2012_fisher_profile,kudryashov_2022_optical_profile,kdv_burgers,modified_kdv_burgers,quadratic_reaction,cubic_reaction,kuramoto_sivashinsky,quadratic_diffusion,cubic_diffusion}.json --wall-seconds 55 --cas-seconds 6 --tool-seconds 4 --tool-calls 36 --agent-steps 1 --data-dir .data/experiments/followup-confirmed
+.venv/bin/python bin/run_benchmark.py benchmarks/{kudryashov_2005_section_4,kudryashov_2005_section_6,kudryashov_2012_fisher_profile,kudryashov_2022_optical_profile,kdv_burgers,modified_kdv_burgers,quadratic_reaction,cubic_reaction,kuramoto_sivashinsky,quadratic_diffusion,cubic_diffusion}.json --cas-seconds 120 --data-dir .data/experiments/followup-confirmed
 .venv/bin/python tests/compare_publications.py .data/experiments/followup-confirmed/run-reports
 ```
 
@@ -165,3 +165,61 @@ connection. The Agent archives therefore contain deterministic fallback results
 and give no estimate of live agent effectiveness. Final local data are in
 `.data/experiments/followup-local-final`. Provider attempts and their fallback
 results are in `.data/experiments/followup-confirmed`.
+
+## Continuation controls
+
+`controls/oscillator.json` and `controls/dispersive.json` supply two separate problems
+without hints about auxiliary equations or ansatz families. The paired comparison
+uses one initial snapshot per problem. These examples were not used to tune
+hypothesis priorities. They are too few to support a general performance claim.
+
+### Held-out tasks for the shared method instructions
+
+The inputs in `holdout/` were added after the initial agent tuning. The hardening
+oscillator and nonlinear transport/reaction equation contain no solution data.
+The first comparison starts from two heuristic tool calls per problem. Both
+continuations have 120 seconds of CAS time. The agent mode uses a paid API.
+
+```sh
+d=.data/experiments/method-$(date +%Y%m%d-%H%M%S)
+mkdir -p "$d"
+.venv/bin/python bin/run_benchmark.py benchmarks/holdout/*.json --paired --prefix-calls 2 --blind --modes heuristic agent --cas-seconds 120 --data-dir "$d" > "$d/results.jsonl"
+.venv/bin/python tests/evaluate_extensions.py "$d"
+```
+
+These cases become regression tasks after inspection. Use fresh cases for
+further claims of generalization. A paired agent/heuristic comparison does not
+isolate the effect of replacing the agent instructions.
+
+### Higher-order and fractional-balance challenges
+
+The three files under `challenges/` contain equations and search constraints only.
+They exercise variable inertia, a fractional pole order and fifth-order dispersion.
+The independent witnesses in `tests/test_challenge_references.py` are constructed
+checks, not claims about published formulas. The search process never imports them.
+
+Run the three strategies from fresh states in a new directory. The command below
+runs one task at a time to reduce contention. The first pilot ran the three
+tasks concurrently on the same host, rotating the order as shown.
+
+```sh
+d=.data/experiments/challenges-$(date +%Y%m%d-%H%M%S)
+run_challenge() {
+  local problem="$1"
+  shift
+  .venv/bin/python bin/run_benchmark.py "benchmarks/challenges/$problem.json" \
+    --blind --modes "$@" --cas-seconds 60 --tool-seconds 20 --agent-steps 10 \
+    --data-dir "$d/$problem"
+}
+run_challenge variable_inertia discovery extended_heuristic heuristic
+run_challenge quintic_front extended_heuristic heuristic discovery
+run_challenge modified_kawahara heuristic discovery extended_heuristic
+.venv/bin/python -m pytest -q tests/test_challenge_references.py
+.venv/bin/python tests/evaluate_challenges.py "$d"
+```
+
+Only `discovery` calls the paid provider. The offline evaluator checks archived
+residuals, profile specializations and the selector responsible for a match.
+It reports sufficient matches to one witness per equation. A missed match
+can mean an unrecognized parameterization. Counts of records and canonical
+groups do not establish mathematical distinctness.

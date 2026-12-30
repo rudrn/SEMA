@@ -14,5 +14,5 @@
   },
   "target_solution_types": ["nonconstant"],
   "expand_auxiliary_search": true,
-  "search_budget": {"max_degree": 2, "tool_seconds": 4}
+  "search_budget": {"max_degree": 2}
 }

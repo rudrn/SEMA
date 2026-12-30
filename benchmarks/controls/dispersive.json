@@ -1,0 +1,14 @@
+{
+  "equation": {
+    "kind": "pde",
+    "expression": "ut + 3*u*ux - 2*uxxx + 5*ux",
+    "dependent": "u",
+    "independent": ["x", "t"],
+    "parameters": ["k", "omega"],
+    "solve_for": ["omega"],
+    "assumptions": ["k > 0"],
+    "traveling_wave": {"k": "k", "omega": "omega"}
+  },
+  "target_solution_types": ["nonconstant"],
+  "expand_auxiliary_search": true
+}
