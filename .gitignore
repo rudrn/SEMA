@@ -4,6 +4,21 @@
 !/.env.example
 .data/
 /reports/
+/output/
+/tmp/
+/logs/
+*.log
+
+# Local SQLite databases, journals and scheduler locks
+*.db
+*.db-*
+*.db.scheduler
+*.sqlite
+*.sqlite-*
+*.sqlite.scheduler
+*.sqlite3
+*.sqlite3-*
+*.sqlite3.scheduler
 
 # Python environments, caches and build output
 .venv/
@@ -11,6 +26,8 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 .ruff_cache/
+.mypy_cache/
+.hypothesis/
 .coverage
 .coverage.*
 /htmlcov/
