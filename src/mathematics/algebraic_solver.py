@@ -13,7 +13,7 @@ from .equation import Conditions, conditions_unique, specialize
 from .profiling import Profile
 from .reduction import bounded
 
-MAX_BRANCHES = 192
+MAX_BRANCHES = 2048
 type OperationTimer = Callable[[float], AbstractContextManager[None]]
 type BranchStatus = Literal[
     "verified", "inconsistent", "unresolved", "timeout", "unsupported"
@@ -136,6 +136,25 @@ def _normalize(branch: Branch, normalize_expression=_normalize_expression) -> Br
             conditions = conditions_unique(conditions, (sp.Eq(expression, 0),))
         else:
             equations.append(expression)
+
+    # A previous factor can fix a free parameter to zero. Apply this only
+    # after collecting all denominator guards, including those of equations
+    # which now vanish. Keep the equality itself in the branch conditions.
+    zeros = {
+        item.lhs: sp.S.Zero
+        for item in conditions
+        if isinstance(item, sp.Equality)
+        and item.lhs.is_Symbol
+        and item.lhs not in branch.unknowns
+        and item.rhs == 0
+    }
+    if zeros:
+        reduced = tuple(expression.xreplace(zeros) for expression in equations)
+        if reduced != tuple(equations):
+            return _normalize(
+                replace(branch, equations=reduced, conditions=conditions),
+                normalize_expression,
+            )
     return Branch(
         tuple(dict.fromkeys(equations)),
         branch.unknowns,
@@ -345,7 +364,8 @@ def solve(
     profile = profile or Profile()
     normalized = lru_cache(maxsize=512)(_normalize_expression)
     deadline = monotonic() + branch_seconds if branch_seconds is not None else None
-    operation_seconds = max(0.1, (branch_seconds or 0) / 4)
+    # Allow a hard elimination half the algebra budget, bounded by the remaining deadline.
+    operation_seconds = max(0.1, (branch_seconds or 0) / 2)
     queue = deque(remaining or (Branch(equations, unknowns, conditions),))
     fallback: deque[Branch] = deque()
     result = AlgebraResult()
@@ -433,7 +453,7 @@ def solve(
         result.preserve(
             branch, "nonlinear solver did not establish exhaustive coverage"
         )
-        for assignment in assignments[:MAX_BRANCHES]:
+        for assignment in assignments:
             if not assignment or any(
                 value.has(*assignment) for value in assignment.values()
             ):

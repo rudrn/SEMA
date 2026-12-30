@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 from sema.templating import TEMPLATE_ROOT
 
 MAX_MARKDOWN_BYTES = 16 * 1024 * 1024
+EXPORT_TIMEOUT_SECONDS = 240
 
 
 class PDFExportError(RuntimeError):
@@ -60,14 +61,18 @@ def render_typst(content: bytes) -> bytes:
             "--wrap=none",
         ],
         content,
-        timeout=20,
+        timeout=EXPORT_TIMEOUT_SECONDS,
     )
     style = (TEMPLATE_ROOT / "report" / "page.typ").read_bytes()
     return style + body
 
 
 def render_pdf(source: bytes) -> bytes:
-    pdf = _convert([sys.executable, "-m", "sema.reporting.pdf"], source, timeout=30)
+    pdf = _convert(
+        [sys.executable, "-m", "sema.reporting.pdf"],
+        source,
+        timeout=EXPORT_TIMEOUT_SECONDS,
+    )
     if not pdf.startswith(b"%PDF-"):
         raise PDFExportError("Typst returned an invalid PDF")
     return pdf

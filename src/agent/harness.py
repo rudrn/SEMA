@@ -14,10 +14,15 @@ async def investigate(tools: ToolExecutor, provider: Provider) -> str:
     inspections = {}
     system_prompt = prompt(tools)
     history = []
+    previous_idle = None
     search_token_limit = (
         None if limits.tokens is None else limits.tokens - reserved_tokens(limits)
     )
     while limits.agent_steps is None or state.agent_steps < limits.agent_steps:
+        if tools.optimized:
+            tools.operation_budget(limits.tool_seconds)
+            if limits.tool_calls is not None and state.tool_calls >= limits.tool_calls:
+                raise BudgetExhausted("tool_calls")
         progress = (
             len(state.hypotheses),
             tuple((name, result.get("offset")) for name, result in inspections.items()),
@@ -26,11 +31,11 @@ async def investigate(tools: ToolExecutor, provider: Provider) -> str:
         )
         definitions = [
             schema
-            for schema in schemas(include_wave_selection=tools.needs_reduction)
-            if (
-                schema["function"]["name"] == "list_hypotheses"
-                and tools.request.expand_auxiliary_search
+            for schema in schemas(
+                include_wave_selection=tools.needs_reduction,
+                include_batch=tools.optimized,
             )
+            if (schema["function"]["name"] == "list_hypotheses" and tools.optimized)
             or schema["function"]["name"] not in inspections
             or inspections[schema["function"]["name"]].get("next_offset") is not None
         ]
@@ -52,7 +57,7 @@ async def investigate(tools: ToolExecutor, provider: Provider) -> str:
             response = await provider.chat(
                 messages,
                 definitions,
-                max_tokens=min(remaining, 4096 if search_token_limit is None else 800),
+                max_tokens=min(remaining, 4096),
             )
         finally:
             state.metrics["llm_seconds"] += monotonic() - started
@@ -83,6 +88,10 @@ async def investigate(tools: ToolExecutor, provider: Provider) -> str:
         ]
         for call in response.tool_calls:
             result = await tools.dispatch(call.name, call.arguments)
+            if tools.optimized and result.get("id") in state.hypotheses:
+                result["observation"] = tools.observation(
+                    state.hypotheses[result["id"]]
+                )
             if result["status"] != "error":
                 if call.name in ("analyze_equation", "find_dominant_balance"):
                     inspections[call.name] = result
@@ -103,11 +112,17 @@ async def investigate(tools: ToolExecutor, provider: Provider) -> str:
             history.append(
                 {"role": "tool", "tool_call_id": call.id, "content": compact(result)}
             )
-        if limits.agent_steps is None and progress == (
+        idle = progress == (
             len(state.hypotheses),
             tuple((name, result.get("offset")) for name, result in inspections.items()),
             tools.needs_reduction,
             len(tools.inspected_trials),
+        )
+        signature = tuple((call.name, call.arguments) for call in response.tool_calls)
+        if idle and (
+            limits.agent_steps is None
+            or (tools.optimized and signature == previous_idle)
         ):
             return "agent_stalled"
+        previous_idle = signature if idle else None
     raise BudgetExhausted("agent_steps")

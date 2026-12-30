@@ -14,7 +14,7 @@ from fastapi.responses import (
 )
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from sema.application.contracts import ResearchRequest
+from sema.application.contracts import MAX_REQUEST_BYTES, ResearchRequest
 from sema.application.ports import QueueFull, RunConflict
 from sema.application.process import MathExecutor
 from sema.application.run_manager import RunManager
@@ -22,7 +22,6 @@ from sema.bootstrap import running_manager
 from sema.config import Settings
 from sema.llm.base import Provider
 
-MAX_REQUEST_BYTES = 64 * 1024
 EventID = Annotated[int, Header(alias="Last-Event-ID", ge=0, le=2**63 - 1)]
 
 

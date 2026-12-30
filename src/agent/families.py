@@ -62,6 +62,14 @@ def collect_families(
                 "free_coefficients": candidate.get("free_coefficients", []),
             }
             identity_data = dict(data)
+            # Guard order and presentation (LaTeX) do not change a branch.
+            for field_name in ("parameter_relations", "validity_constraints"):
+                identity_data[field_name] = sorted(
+                    {
+                        json.dumps(item.get("ast") or item, sort_keys=True)
+                        for item in data[field_name]
+                    }
+                )
             if candidate.get("implicit_auxiliary"):
                 identity_data["implicit_auxiliary"] = candidate["implicit_auxiliary"]
             identity = hashlib.sha256(

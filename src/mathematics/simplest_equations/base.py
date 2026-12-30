@@ -74,18 +74,20 @@ class AuxiliaryEquation:
             return V
         return self.velocity if self.velocity is not None else self.rhs
 
+    def element_weight(self, power: int, prime: int, log: int) -> int:
+        return max(
+            power * self.pole_order + prime * (self.velocity_weight or 2) + log,
+            log - power,
+        )
+
     def custom_basis(
         self, elements: tuple[tuple[int, int, int], ...]
     ) -> tuple[tuple[sp.Expr, int], ...]:
         velocity = self.phase_velocity
-        velocity_weight = self.velocity_weight or 2
         return tuple(
             (
                 Q**power * velocity**prime * (velocity / Q) ** log,
-                max(
-                    power * self.pole_order + prime * velocity_weight + log,
-                    log - power,
-                ),
+                self.element_weight(power, prime, log),
             )
             for power, prime, log in elements
         )

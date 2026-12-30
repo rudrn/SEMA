@@ -44,6 +44,9 @@ def canonical_law(
         if (
             trial.family == "polynomial"
             and not trial.root_degree
+            and not trial.denominator_degree
+            and trial.profile_power == 1
+            and trial.expression is None
             and not trial.basis
             and all(isinstance(value, Fraction) for value in (a, b, c))
             and a
@@ -59,7 +62,11 @@ def canonical_law(
         (key, str(value) if isinstance(value, Fraction) else value)
         for key, value in sorted(values.items())
     ]
-    return (trial.auxiliary, normalized, trial.jacobi_form), "identical law and basis"
+    form = trial.jacobi_form
+    if trial.auxiliary == "jacobi" and form == "sn" and set(configured) <= {"m"}:
+        # Without a quartic or a cn/dn override, the worker already uses sn.
+        form = None
+    return (trial.auxiliary, normalized, form), "identical law and basis"
 
 
 def affine_transport(

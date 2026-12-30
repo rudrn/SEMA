@@ -58,7 +58,7 @@ class DeepSeek:
     ) -> StructuredResponse:
         try:
             async with httpx.AsyncClient(
-                timeout=30, transport=self._transport
+                timeout=httpx.Timeout(120, connect=15), transport=self._transport
             ) as client:
                 response = await client.post(
                     self._url,
@@ -73,6 +73,14 @@ class DeepSeek:
                 )
                 response.raise_for_status()
             completion = Completion.model_validate_json(response.content)
+        except httpx.ConnectTimeout:
+            raise ProviderError(
+                "DeepSeek connection or TLS negotiation timed out"
+            ) from None
+        except httpx.TimeoutException:
+            raise ProviderError("DeepSeek response timed out") from None
+        except httpx.ConnectError:
+            raise ProviderError("DeepSeek connection failed") from None
         except httpx.HTTPStatusError as error:
             raise ProviderError(
                 f"DeepSeek returned HTTP {error.response.status_code}"

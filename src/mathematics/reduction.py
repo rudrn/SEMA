@@ -53,3 +53,31 @@ def first_integral(residual: sp.Expr, jets: tuple[sp.Symbol, ...]) -> sp.Expr | 
         remainder = sp.expand(remainder - derivative)
         bounded(remainder)
     return primitive if primitive and remainder == 0 else None
+
+
+def energy_polynomial(
+    equation: Equation, q: sp.Symbol
+) -> tuple[sp.Expr, sp.Symbol | None]:
+    """Recover y'^2=H(y) for autonomous unit-mass conservative profiles."""
+    expr, jets = reduce(equation)
+    if len(jets) not in (2, 3) or expr.has(*equation.coordinates):
+        raise UnsupportedMath("expected an autonomous first or second order profile")
+    y, dy = jets[:2]
+    principal = dy**2 if len(jets) == 2 else jets[2]
+    scale = expr.expand().coeff(principal)
+    remainder = sp.expand(expr - scale * principal)
+    if scale.is_zero is not False or scale.has(*jets) or remainder.has(*jets[1:]):
+        raise UnsupportedMath("requires a provably nonzero constant leading multiplier")
+    force = sp.Poly(-remainder / scale, y)
+    constant = None
+    if len(jets) == 3:
+        name = "Cint"
+        while name in equation.parameters or name in {
+            s.name for s in (*equation.coordinates, equation.shift)
+        }:
+            name += "_"
+        constant = sp.Symbol(name, real=True)
+        force = force.integrate() * 2 + constant
+    if force.degree() > 8:
+        raise UnsupportedMath("energy degree exceeds eight")
+    return force.as_expr().xreplace({y: q}), constant

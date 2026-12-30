@@ -420,6 +420,12 @@ It attempted {{ coverage.exploratory_attempted }} additional exploratory trials.
 {% endif %}
 
 {% set metrics = research.get('metrics', {}) %}
+{% if metrics.get('effective_mode', '').endswith('_with_fallback') %}
+The model stage did not complete successfully. The automatic scheduler continued within the remaining budget.
+{% endif %}
+{% if metrics.get('inherited_hypotheses') %}
+The starting calculation contributed {{ metrics.inherited_hypotheses | length }} hypotheses. The continuation added {{ metrics.new_canonical_families }} canonical families, including {{ metrics.new_nondegenerate_families }} without flagged degeneracy.
+{% endif %}
 {% if metrics.get('catalog_aliases') or metrics.get('duplicates_prevented') %}
 Equivalent catalog entries removed before CAS {{ metrics.get('catalog_aliases', 0) }}.
 Equivalent catalog entries whose representative returned a CAS result {{ metrics.get('catalog_equivalents_with_result', metrics.get('catalog_results_reused', 0)) }}.

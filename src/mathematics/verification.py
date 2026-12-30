@@ -59,7 +59,7 @@ def verify(
 ) -> Verification:
     phase = equation.profile_phase().subs(values, simultaneous=True)
     profile = polynomial.subs(values, simultaneous=True)
-    # The only coordinate-dependent denominator permitted in the ansatz is Q.
+    # Coordinate-dependent denominators are polynomials in Q.
     # Its exclusion is recorded on the realized profile, outside parameter conditions.
     conditions = conditions_unique(
         specialize(equation.conditions, values),

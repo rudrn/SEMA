@@ -124,12 +124,42 @@ def _satisfies(conditions: Conditions, values: dict[sp.Symbol, sp.Expr]) -> bool
         return False
 
 
+def _fixed_rationals(conditions: Conditions) -> dict[sp.Symbol, sp.Expr]:
+    """Extract only unconditional one-symbol equalities with rational pivots."""
+    fixed = {}
+    for item in conditions:
+        if not isinstance(item, sp.Equality):
+            continue
+        constant, term = (item.lhs - item.rhs).as_coeff_Add()
+        coefficient, symbol = term.as_coeff_Mul()
+        if (
+            symbol.is_Symbol
+            and constant.is_Rational
+            and coefficient.is_Rational
+            and coefficient != 0
+        ):
+            fixed[symbol] = -constant / coefficient
+    return fixed
+
+
 def real_witness(conditions: Conditions) -> dict[sp.Symbol, sp.Expr] | None:
     """Prove consistency by a concrete exact real specialization."""
     if not conditions:
         return {}
     if contradicts(conditions):
         return None
+    fixed = _fixed_rationals(conditions)
+    if fixed:
+        if not all(_is_witness_value(k, v) for k, v in fixed.items()):
+            return None
+        try:
+            reduced = specialize(conditions, fixed)
+        except TypeError:
+            return None
+        rest = real_witness(reduced)
+        if rest is None or not _satisfies(conditions, fixed | rest):
+            return None
+        return fixed | rest
     # Factor out independent conditions so a fixed coordinate cannot starve other searches.
     condition = conditions[0]
     related = [condition]
@@ -207,6 +237,18 @@ def zero_under(expression: sp.Expr, conditions: Conditions) -> bool:
     numerator = sp.factor(sp.cancel(expression).as_numer_denom()[0])
     if numerator == 0:
         return True
+    # A non-polynomial reality guard can prevent Groebner construction.
+    # Prove cancellation with a sufficient subset of exact equalities first.
+    fixed = _fixed_rationals(conditions)
+    if fixed:
+        try:
+            restricted = expression.xreplace(fixed)
+        except (ValueError, TypeError):
+            return False
+        if restricted.has(sp.zoo, sp.nan, sp.oo, -sp.oo):
+            return False
+        if sp.cancel(restricted) == 0:
+            return True
     if numerator.has(sp.CRootOf):
         try:
             symbols = sorted(numerator.free_symbols, key=sp.default_sort_key)

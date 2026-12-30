@@ -3,19 +3,30 @@ import asyncio
 import json
 import sys
 from pathlib import Path
+from typing import get_args
 from uuid import UUID
 
 from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 
-from sema.application.contracts import ResearchRequest
+from sema.application.contracts import MAX_REQUEST_BYTES, ResearchRequest, SearchMode
 from sema.application.ports import QueueFull, RunConflict
 from sema.bootstrap import running_manager
 from sema.config import Settings
 from sema.reporting.files import archive_path, report_path
 from sema.reporting.renderer import markdown
 
-MAX_REQUEST_BYTES = 64 * 1024
+
+def read_request(path: Path) -> dict:
+    """Load a bounded JSON object before applying CLI-specific overrides."""
+    with path.open("rb") as source:
+        content = source.read(MAX_REQUEST_BYTES + 1)
+    if len(content) > MAX_REQUEST_BYTES:
+        raise ValueError("research request is too large")
+    payload = json.loads(content)
+    if not isinstance(payload, dict):
+        raise ValueError("research request must be a JSON object")
+    return payload
 
 
 async def run(
@@ -40,9 +51,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "request", type=Path, nargs="?", help="JSON file containing a ResearchRequest"
     )
-    parser.add_argument(
-        "--mode", choices=("deterministic", "baseline", "heuristic", "agent")
-    )
+    parser.add_argument("--mode", choices=get_args(SearchMode))
     parser.add_argument("--resume", type=UUID, help="Continue a prior terminal run")
     parser.add_argument(
         "--format",
@@ -59,14 +68,12 @@ def main(argv: list[str] | None = None) -> int:
     try:
         request = None
         if options.request:
-            with options.request.open("rb") as source:
-                content = source.read(MAX_REQUEST_BYTES + 1)
-            if len(content) > MAX_REQUEST_BYTES:
-                raise ValueError("research request is too large")
-            payload = json.loads(content)
-            if options.mode is not None and isinstance(payload, dict):
+            payload = read_request(options.request)
+            if options.mode is not None:
                 payload["mode"] = options.mode
-            if options.verbosity is not None and isinstance(payload, dict):
+            elif payload.get("expand_auxiliary_search"):
+                payload.setdefault("mode", "heuristic")
+            if options.verbosity is not None:
                 payload["report_verbosity"] = options.verbosity
             request = ResearchRequest.model_validate(payload)
         settings = Settings()

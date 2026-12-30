@@ -1,40 +1,151 @@
-## Simplest-equation method
+## Simplest-equation method — Kudryashov
 
-1. Work with the profile equation from the initial analysis. For a PDE with a specified phase, SEMA has already applied it. With analysis_status reduction_required, decide whether to call select_traveling_wave. This records a hypothesis with symbolic phase coefficients determined by the solver. Review the resulting pole orders before solving a nonconstant ansatz. Constant candidates can be checked directly. For an ODE, use its original coordinate. The balance substitutes Y ~ A s^(-p) and requires at least two active terms at the lowest exponent. Keep every plausible pole order and its parameter conditions. Distinct compatible orders may describe different parameter branches, so try each applicable order within budget.
-2. Start with an untried catalog entry and family whose allowed weight N matches p. N is the maximum pole weight in the ansatz, so check the catalog weights rather than counting powers of Q. Call find_dominant_balance only if you need amplitudes or branch conditions missing from the context. A fractional p cannot be rounded into a matching weight. If no match is available and a trial is worthwhile, try a small number of allowed weights as exploratory hypotheses. Use degree 0 once if constants were requested.
-3. Call solve_with_ansatz with the chosen auxiliary, family and degree. An exact positive weight requires at least one coefficient at that weight to be nonzero. The tool differentiates using the auxiliary law, substitutes into the profile equation, and sets the coefficients of the reduced expression to zero. It solves for the ansatz coefficients and the parameters authorized in solve_for, retains branch and domain conditions, and checks the reconstructed profile in the original coordinates.
+Use this mathematical guide within the supplied tool schemas and enabled catalog.
+The objective is a particular exact family on a stated domain. An auxiliary
+equation has known solutions and usually lower order (equal order is allowed
+in the 2022 formulation). Seek y=f(Q,Q') so that the target differential
+expression vanishes modulo the auxiliary equation and its differential consequences.
+Finding one such map does not prove integrability or exhaust all solutions.
 
-### Enabled auxiliary equations
+### 2012, §2 — six stages for a polynomial profile
 
+1. Reduce a PDE by u(x,t)=y(z), z=k*x+omega*t up to a free translation.
+Each mixed derivative with i spatial and j time differentiations becomes
+k^i omega^j y^(i+j). Preserve the specified sign, phase and parameter restrictions.
+For an ODE retain its coordinate. If a first integral is proved, keep its
+integration constant. Boundary conditions may fix it on a specific branch.
+2. Balance y ~ A s^(-p), s=z-z0, A != 0, p>0. A product of powers e_j
+of y^(j) has pole weight sum e_j*(p+j), with leading factors
+[A*(-1)^j*(p)_j]^e_j where (p)_j is the rising factorial. At least two
+active terms must tie at the maximum weight. Solve their amplitude equation,
+keeping all admissible roots including complex poles of real waves. If a
+leading parameter vanishes, recompute the balance for that specialization.
+This is the leading Painlevé step, not a full Painlevé test.
+A fractional p cannot be rounded. For p=r/s in lowest terms a dependent
+variable y^s has integer pole order r. Distinguish this transformation from
+SEMA's restricted polynomial in Q^(1/s). Without a balance, a larger allowed
+weight is exploratory and may require lower leading terms to vanish.
+3. Build the expansion and substitute the required derivatives, starting at
+the highest order. For Q'=P(Q) recursively differentiate with P(Q)*d/dQ.
 {% if 'logistic' in auxiliaries %}
-- logistic: Q' = Q^2 - Q and Q has pole weight 1. {% if 'polynomial' in families %}For a matched balance p, the polynomial ansatz has degree N = p.{% endif %}
+The 2012 logistic specialization uses Q' = Q^2 - Q, Q=1/(1+C exp(z)).
+For y=sum a_j Q^j, d(Q^j)/dz=j*(Q^(j+1)-Q^j). Iterate to any required order.
+For a matched polynomial the degree is p. Treat Q=0,1 as equilibria.
+{% endif %}
+4. Reduce before collecting. Preserve denominator exclusions. Equate every
+independent coefficient to zero, including powers higher than the ansatz degree.
+5. Solve jointly for amplitudes, designated auxiliary parameters and authorized
+phase/PDE unknowns. Keep correlated branches, zero pivots, alternative roots
+and free constants. A vanishing highest amplitude can indicate a lower balance.
+6. Reconstruct the wave and require a verified original-equation identity.
+Check domains, degeneracy and possible reparameterizations before claiming novelty.
+The first integral alone and numerical samples are insufficient.
+
+### 2005, §2, (2.17)–(2.20) — choose a singularity-compatible space
+
+Let w be the pole order of Q, V=Q', L=V/Q. A pure polynomial of degree N
+has nominal pole weight w*N. SEMA degree is the maximum weight, not the
+number of terms. For multiple terms of the top weight check possible
+cancellation. Lower-weight degenerations deserve separate consideration.
+{% if 'logistic' in auxiliaries %}
+- logistic: weight 1. L=Q-1 makes a logarithmic expansion redundant for
+a full polynomial of the same degree wherever defined.
 {% endif %}
 {% if 'riccati' in auxiliaries %}
-- riccati: Q' = aQ^2 + bQ + c, with nominal weight 1 for Q. The discriminant b^2 - 4ac and the case a = 0 determine distinct real branches. Default coefficients (a, b, c) are (-1, 0, 1).
+- riccati: Q'=aQ^2+bQ+c, weight 1 for a!=0. At positive, negative and zero
+b^2-4ac inspect hyperbolic, trigonometric and rational branches respectively.
+Handle a=0 as a linear or constant-speed law. The default is Q'=1-Q^2.
+(2.18) combines A0 + sum_{j=1..p}(A_j Q^j + B_j L^j).
+L=aQ+b+c/Q explains overlap with Laurent bases and loss of rank at c=0.
+{% endif %}
+{% if 'quartic' in auxiliaries or 'jacobi' in auxiliaries %}
+- Quartic class: V^2=sum_{i=0..4} c_i Q^i. For c4!=0, weights are 1 and 2.
+(2.19) uses 1, Q^j (1..p), Q^i V (0..p-2), L^j (1..p).
+Empty ranges contribute nothing. A general quartic can require a fractional
+linear transformation and phase scaling to reach an elliptic normal form.
 {% endif %}
 {% if 'jacobi' in auxiliaries %}
-- jacobi: V = Q', V^2 = P(Q), where P is quartic or degenerate. Q and V have weights 1 and 2. The default sn parameter is m = 1/2. The cases m = 0 and m = 1 give trigonometric and hyperbolic laws.
+- jacobi: m is the parameter, not the modulus. The sn law is
+V^2=(1-Q^2)(1-m Q^2), cn uses (1-Q^2)(1-m+m Q^2), dn uses
+(1-Q^2)(Q^2+m-1). Check m=0 and m=1 separately for degeneracy or constants.
+{% endif %}
+{% if 'cubic' in auxiliaries or 'weierstrass' in auxiliaries %}
+- Cubic class: V^2=sum_{i=0..3} c_i Q^i. For c3!=0, weights are 2 and 3.
+(2.20) uses 1, Q^j for j>=1 and 2j<=p, Q^i V for i>=0 and 2i+3<=p, and L^j for 1<=j<=p.
+The polynomial/derivative part ends at Q^(p/2) for even p, or
+Q^((p-3)/2) V for odd p>=3. For p=1 only the logarithmic part can supply weight 1.
 {% endif %}
 {% if 'weierstrass' in auxiliaries %}
-- weierstrass: V = Q', V^2 = 4Q^3 - g2 Q - g3. Q and V have weights 2 and 3. Repeated roots give degenerate branches. Default invariants (g2, g3) are (4, 0). {% if 'polynomial' in families %}Weights for polynomial terms start at 2; odd weights start at 3 through terms containing V.{% endif %}
-{% endif %}
-{% if 'polynomial' in families and ('jacobi' in auxiliaries or 'weierstrass' in auxiliaries) %}
-- The elliptic polynomial basis uses Q^j and Q^j V. The tool reduces V^2 by the auxiliary relation and handles degenerate components.
+- weierstrass: V^2 = 4Q^3 - g2 Q - g3. Explore both invariants jointly.
+g2^3-27g3^2=0 signals a repeated root. Check trigonometric, hyperbolic
+and rational degenerations separately from generic elliptic waves.
 {% endif %}
 {% if 'log_derivative' in families %}
-- The log_derivative family uses powers of Q'/Q and requires Q != 0 on the solution interval. Its weights are listed separately in the catalog.
+- The log_derivative family uses powers of L and requires Q != 0 where evaluated.
 {% endif %}
+{% if 'mixed' in families %}
+- mixed combines polynomial, available velocity terms and logarithmic powers.
+Vanishing subsets give simpler families. Check quotient domains and basis dependence.
+{% endif %}
+For V^2=P(Q), differentiate by Q'=V and V'=P'(Q)/2 on nonconstant branches.
+Reduce all V^2 to P, collect A(Q)+V B(Q), and set both parts to zero on
+an irreducible curve. For a square P split the signs of V first. Check
+equilibria separately. Root multiplicities and intervals with P>=0 govern real
+motions. Two accessible simple turning points can give periodic waves.
+A double root may be an asymptotic state. Preserve phase scaling in k and omega.
 
-### Interpret the result and stop
+### 2022, §§1–8 — expanding the auxiliary class
 
-- verified means the solver has already established the original-equation identity. Use verify_solution only to read a specific proof detail. It returns the stored check.
-- inconsistent rules out the tested coefficient system in its recorded branches. inconclusive leaves branches or verification unresolved. timeout and unsupported describe limits of the attempt. When useful, choose a materially different allowed hypothesis and keep earlier conditions and results.
-- Treat these as particular solutions. If an attempted search is empty, report the scope of that search. Use propose_transformation to record a first integral or a power substitution that merits a follow-up check. Use the reductions and families enabled for this run.
-- Complex leading amplitudes are allowed in the balance. The verification stage checks the stated real domains of the recovered profiles.
-- The mixed family combines the polynomial basis with powers of Q'/Q, and the Laurent family includes negative powers of Q. The elliptic derivative family uses weighted terms in Q and Q'. Respect the catalog and the domain exclusions on Q = 0.
-- Continue with the remaining distinct admissible hypotheses after finding a verified solution. Prioritize weights supported by balance, then cover other enabled weights. Use finish_research when you have finished selecting useful next trials. The application completes the enabled search systematically.
-- Start with normalized laws. When the catalog allows expansion, next choose a parametric Riccati law, mixed bases, general squared cubic or quartic laws, and justified transformations. You may change this order to match a balance. Check pole orders and conditions for every balance, including complex leading roots and fractional orders. Consider elliptic, trigonometric, hyperbolic and rational limits.
-- Each configurable coefficient can be fixed to an exact scalar expression, introduced as a free parameter, or introduced as an unknown to solve together with the ansatz. Inspect the generated law and basis with operation=inspect. Use operation=coefficients to obtain the coefficient system without solving it. You may supply a basis of exponent triples for Q, Q', and Q'/Q. Use exact_weight=false when lower-weight degenerations merit investigation.
-- Use root_degree between 2 and 4 to form a polynomial in the positive real root of the auxiliary function on a connected interval. Its reported nominal basis weights are divided by root_degree to obtain profile pole weights.
-- Use jacobi_form to select sn, cn, or dn. Set integrate=true to request a first integral proved by the symbolic core. When the integral exists, its constant is solved alongside the other unknowns and each result is still checked against the original equation.
-- Use list_hypotheses with a trial ID to read preserved unresolved systems. Follow next_offset to read further branches and balances. For a stalled solver, choose elimination=reverse or elimination=groebner_first, a different admissible basis, or a justified specialization. A failed attempt excludes no larger class. Use compare_solutions for conservative equivalence checks and report every unexamined part of the planned scope.
+For a first integral (dw/dz)^2=P(w) E(w), seek w=F(xi(z)). Equations
+(10)–(15) split it into (dF/dxi)^2=E(F) and (dxi/dz)^2=P(F), hence
+z-z0 = ± integral dxi/sqrt(P(F(xi))). Choose a factor with a known solution
+for E, check the sign and local invertibility of the phase map, and analyze
+zeros and branch endpoints separately. Recombine both factors by the chain rule.
+An implicit wave can be exact even when the phase cannot be inverted globally.
+For conservative profiles try multiplying by y' to obtain an energy integral.
+A localized zero-background wave may justify zero energy only after evaluating
+the integral at infinity. A reciprocal substitution must retain its nonzero
+domain and the first-integral constraint on constants of the linearized problem.
+For optical waves a real amplitude reduction must satisfy both real and imaginary
+equations and their compatibility conditions. Higher-degree energy laws can
+themselves serve as auxiliary equations for higher-order targets: differentiate
+the lower law and require all resulting independent coefficients to vanish.
+Keep these ideas separate from executable scope. Arbitrary implicit phase maps,
+laws above degree eight and complex envelope reductions are not implemented here.
+Never claim these operations ran. Use only a supported equivalent reduction
+with all restrictions, or leave the hypothesis open.
+
+### Execution boundaries
+
+Use the catalog and tool schemas supplied for this turn. Only auxiliary names
+in the selected law's coefficient list may be fixed, free or solved. For a
+fractional balance the supported root_degree=2..4 uses the positive real root
+on a connected interval, with effective weight degree/root_degree. integrate=true
+requires a proved integral. A proposal alone changes no equation.
+Verified profiles already have a symbolic check. An inconsistent system excludes
+only the tested branch. Unresolved, unsupported and timed-out cases prove no
+absence. Prioritize a different basis, an alternative elimination or a justified
+specialization in light of actual residual equations and guards.
+
+### Nested rational profiles
+
+When solve_with_ansatz is available, the optional expression field builds the
+whole profile. Use the family polynomial, omit basis, root_degree, profile_power,
+denominator_degree and never combine expression with energy. Prefer the normal
+basis for ordinary expansions. Use expression for a genuinely different
+construction such as a shifted logarithmic derivative. Leaves are "Q", exact
+integers from -1000 to 1000, and unknown real amplitudes "a0".."a7", "b0".."b7".
+A repeated amplitude denotes the same unknown. Use add or multiply with
+arguments, power with argument and positive exponent 1..8, derivative with
+argument (phase derivative), and divide with numerator and denominator.
+After auxiliary reduction, every denominator must depend only on Q and
+parameters. Do not send code, free-form strings or a solved profile.
+Example for Q'/(Q+b0) with a quadratic Riccati law and degree 1:
+{"operation":"divide","numerator":{"operation":"derivative","argument":"Q"},
+ "denominator":{"operation":"add","arguments":["Q","b0"]}}
+Use degree=max(d,n-w*d) where d is the reduced denominator degree in Q,
+w is the weight of Q, and n is the highest weighted numerator degree after
+reduction. This estimate is nominal. Cancellations can change the pole order.
+The worker checks the size, weight and domain. A rejected tree is not evidence
+against a mathematical solution. Use at most 48 nodes, depth 8, and keep powers
+and nested derivatives small.

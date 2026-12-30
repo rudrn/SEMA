@@ -2,7 +2,7 @@ from typing import Annotated, Literal, Self
 
 from pydantic import Field, model_validator
 
-from sema.application.contracts import DTO, Name, Scalar
+from sema.application.contracts import DTO, AnsatzFamily, AuxiliaryId, Name, Scalar
 from sema.application.trial import SolveArgs
 
 
@@ -50,6 +50,16 @@ class ProposeArgs(DTO):
     reason: str = Field(min_length=1, max_length=240)
 
 
+class BatchArgs(DTO):
+    count: int = Field(ge=1, le=16, strict=True)
+    auxiliaries: list[AuxiliaryId] = Field(default_factory=list, max_length=6)
+    families: list[AnsatzFamily] = Field(default_factory=list, max_length=5)
+    degree: int | None = Field(default=None, ge=1, le=8, strict=True)
+    parametric: bool | None = None
+    cas_seconds: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    stop_on: Literal["new_profile", "unresolved", "count"] = "new_profile"
+
+
 class HypothesesArgs(DTO):
     id: CandidateID | None = None
     offset: int = Field(default=0, ge=0)
@@ -83,11 +93,19 @@ TOOLS = {
         Empty,
         "List enabled simplest equations, parameters, and supported ansatz weights.",
     ),
+    "search_batch": (
+        BatchArgs,
+        "Delegate up to count pending trials to the adaptive planner and return evidence. "
+        "Filters intersect. Empty lists allow all. parametric selects configured coefficient trials. "
+        "Optional cas_seconds bounds this batch only. Stops on timeout or unsupported trial.",
+    ),
     "solve_with_ansatz": (
         SolveArgs,
         "Inspect a proposed law and basis, construct its coefficient equations, or solve and verify. "
         "For custom basis terms supply exponent triples q, velocity, log_derivative. "
-        "Set coefficient modes fixed (with exact value), free, or solve. "
+        "Alternatively use expression for a nested rational profile in Q, derivatives and a0..a7,b0..b7. "
+        "Only use coefficients for configurable_coefficients of the chosen auxiliary law. "
+        "Omit ansatz and phase parameters. Modes are fixed (exact value), free, or solve. "
         "Set exact_weight=false to include lower weights. Use elimination=reverse to retry with another variable order.",
     ),
     "verify_solution": (
@@ -114,7 +132,9 @@ TOOLS = {
 }
 
 
-def schemas(*, include_wave_selection: bool = True) -> list[dict]:
+def schemas(
+    *, include_wave_selection: bool = True, include_batch: bool = False
+) -> list[dict]:
     return [
         {
             "type": "function",
@@ -125,5 +145,6 @@ def schemas(*, include_wave_selection: bool = True) -> list[dict]:
             },
         }
         for name, (args, description) in TOOLS.items()
-        if name != "select_traveling_wave" or include_wave_selection
+        if (name != "select_traveling_wave" or include_wave_selection)
+        and (name != "search_batch" or include_batch)
     ]

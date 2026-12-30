@@ -7,6 +7,8 @@ from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator
 from sema.mathematics.equation import InvalidEquation
 from sema.mathematics.parser import MAX_TEXT, parse_equation, parse_scalars
 
+MAX_REQUEST_BYTES = 64 * 1024
+
 Name = Annotated[str, Field(pattern=r"^[a-zA-Z][a-zA-Z0-9_]{0,23}$")]
 Formula = Annotated[str, Field(min_length=1, max_length=MAX_TEXT)]
 Scalar = Annotated[int, Field(strict=True, ge=-(10**18), le=10**18)] | Formula
@@ -85,6 +87,7 @@ class SearchBudget(DTO):
     run_seconds: float | None = Field(default=None, gt=0)
     tool_seconds: float | None = Field(default=None, gt=0)
     cas_seconds: float | None = Field(default=None, gt=0)
+    heuristic_cas_seconds: float | None = Field(default=None, gt=0)
     agent_steps: int | None = Field(default=None, ge=1)
     tool_calls: int | None = Field(default=None, ge=1)
     tokens: int | None = Field(default=None, ge=1)
@@ -159,11 +162,27 @@ class EquationSource(DTO):
     specialization: str | None = Field(default=None, max_length=500)
 
 
+SearchMode = Literal[
+    "deterministic",
+    "baseline",
+    "heuristic",
+    "heuristic_then_agent",
+    "agent",
+    "random_extension",
+    "llm_extension",
+    "discovery",
+    "extended_heuristic",
+]
+EXTENSIONS = {"extended_heuristic", "random_extension", "llm_extension", "discovery"}
+
+
 class ResearchRequest(DTO):
     source: EquationSource | None = None
     schema_version: Literal[1] = 1
     equation: EquationSpec
-    mode: Literal["deterministic", "baseline", "heuristic", "agent"] = "deterministic"
+    mode: SearchMode = "deterministic"
+    open_extension: bool = False
+    extension_seed: int = Field(default=0, ge=0, le=2**63 - 1)
     report_verbosity: Literal["summary", "standard", "detailed"] = "standard"
     editorial_review: bool = False
     adaptive_search: bool = False
@@ -198,7 +217,8 @@ class ResearchRequest(DTO):
     def default_agent_expansion(cls, data: Any) -> Any:
         if (
             isinstance(data, dict)
-            and data.get("mode") in {"baseline", "heuristic", "agent"}
+            and data.get("mode")
+            in {"baseline", "heuristic", "heuristic_then_agent", "agent", *EXTENSIONS}
             and "auxiliary_equations" not in data
         ):
             return {"expand_auxiliary_search": True, **data}
@@ -206,6 +226,15 @@ class ResearchRequest(DTO):
 
     @model_validator(mode="after")
     def validate_catalog(self) -> Self:
+        first = self.search_budget.heuristic_cas_seconds
+        total = self.search_budget.cas_seconds
+        if first is not None and (
+            self.mode != "heuristic_then_agent"
+            or (total is not None and first >= total)
+        ):
+            raise ValueError(
+                "heuristic_cas_seconds requires heuristic_then_agent and must be below the total CAS budget"
+            )
         if len(set(self.auxiliary_equations)) != len(self.auxiliary_equations):
             raise ValueError("auxiliary_equations must be distinct")
         if len(set(self.ansatz_families)) != len(self.ansatz_families):

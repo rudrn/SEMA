@@ -24,6 +24,26 @@ def test_pivot_branches_and_denominator_guards():
     assert not solve(((x - 1) ** 2 / (x - 1),), (x,), (sp.Ne(x, 1),)).branches
 
 
+def test_zero_factor_is_propagated_without_losing_denominator_guards():
+    a, b, x, y = sp.symbols("a b x y", real=True)
+    # The last equation fixes a free parameter even though it occurs late.
+    result = solve((a * x / b, a * y, x + a * y - 2, a), (x, y), ())
+    assert not result.unresolved
+    assert len(result.branches) == 1
+    branch = result.branches[0]
+    assert branch.values == {x: 2}
+    assert branch.unknowns == (y,)
+    assert {sp.Eq(a, 0), sp.Ne(b, 0)} <= set(branch.conditions)
+    assert not solve((a * x / b, a, b), (x,), ()).branches
+
+
+def test_free_parameter_is_not_fixed_across_sibling_branches():
+    a, x = sp.symbols("a x", real=True)
+    result = solve((a * (x - 3),), (x,), ())
+    assert any(sp.Eq(a, 0) in b.conditions and x in b.unknowns for b in result.branches)
+    assert any(b.values == {x: 3} and not b.conditions for b in result.branches)
+
+
 def test_exact_univariate_subsystem_back_substitutes_every_root(monkeypatch):
     x, y, free = sp.symbols("x y free", real=True)
 
@@ -193,3 +213,20 @@ def test_family_subsumption_preserves_separate_realizations_and_provenance():
     assert specialized["provenance"] == [
         {"hypothesis_id": "special", "candidate_id": "special"}
     ]
+
+
+def test_exact_linear_conditions_survive_nonpolynomial_reality_guards():
+    from sema.mathematics.conditions import real_witness
+
+    x, p, a = sp.symbols("x p a", real=True)
+    guard = sp.Eq(sp.im(sp.sqrt(-a)), 0)
+    conditions = (sp.Eq(3 * p + 2, 0), guard, sp.Ne(a, 0))
+    assert zero_under(x * (3 * p + 2) / sp.sqrt(-a), conditions)
+    assert not zero_under(x * (3 * p + 1) / sp.sqrt(-a), conditions)
+    assert not zero_under(x * (3 * p + 2), (sp.Eq(a * (3 * p + 2), 0), guard))
+    point = real_witness(conditions)
+    assert point is not None and point[p] == -sp.Rational(2, 3)
+    assert all(c.subs(point) == sp.S.true for c in conditions)
+    assert real_witness((*conditions, sp.Eq(p, 0))) is None
+    assert real_witness((*conditions, sp.Eq(a, 1))) is None
+    assert not zero_under(p / a, (sp.Eq(p, 0), sp.Eq(a, 0)))

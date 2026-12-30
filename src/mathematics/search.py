@@ -5,7 +5,8 @@ import sympy as sp
 
 from .algebraic_solver import Branch, EliminationStep, OperationTimer, solve
 from .conditions import denominators, normalize_constraints
-from .equation import Conditions, Equation, conditions_unique
+from .equation import Conditions, Equation, UnsupportedMath, conditions_unique
+from .profile_expression import compile_profile
 from .profiling import Profile as Timings
 from .reduction import bounded, first_integral, reduce
 from .simplest_equations import AuxiliaryEquation, Q, V
@@ -62,6 +63,7 @@ def _candidate(
     requires_q: bool,
     auxiliary_parameter_names: frozenset[str],
     extend_domain: bool = False,
+    divisors: tuple[sp.Expr, ...] = (),
 ) -> dict:
     realization_conditions = realization.conditions
     if (
@@ -74,6 +76,15 @@ def _candidate(
             else realization.initial_value,
             V: realization.initial_velocity,
         }
+        denominator = polynomial.as_numer_denom()[1]
+        if denominator.has(Q):
+            realization_conditions = conditions_unique(
+                realization_conditions, (sp.Ne(denominator.xreplace(initial), 0),)
+            )
+        realization_conditions = conditions_unique(
+            realization_conditions,
+            tuple(sp.Ne(d.xreplace(initial), 0) for d in divisors),
+        )
         at_initial_phase = auxiliary.derivative(polynomial).xreplace(initial)
         realization_conditions = conditions_unique(
             realization_conditions, (sp.Ne(at_initial_phase, 0),)
@@ -94,7 +105,16 @@ def _candidate(
     if polynomial.has(V):
         realized[V] = auxiliary.realized_velocity(realization.q, phase_probe)
     profile = polynomial.xreplace(realized)
-    exclusions = realization.exclusions
+    exclusions = (
+        *realization.exclusions,
+        *(d.xreplace(realized) for d in divisors if d.has(Q)),
+    )
+    denominator = polynomial.as_numer_denom()[1]
+    if requires_q:
+        # The Q=0 restriction is recorded separately below.
+        denominator = denominator / Q ** denominator.as_powers_dict().get(Q, 0)
+    if denominator.has(Q):
+        exclusions = (*exclusions, denominator.xreplace(realized))
     # The polynomial normal form was independently substituted into the
     # original equation. If its Q denominator disappeared, derivatives exist
     # through zeros of every regular, explicit auxiliary realization.
@@ -188,7 +208,7 @@ def _candidate(
         },
         "classification": classifications,
         "domain": "real coordinates and real parameters satisfying the listed conditions",
-        "coordinate_exclusions": exclusions,
+        "coordinate_exclusions": tuple(dict.fromkeys(exclusions)),
         "interval": realization.interval,
         "implicit_auxiliary": {
             "polynomial": realization.implicit_polynomial,
@@ -252,6 +272,27 @@ def _candidate(
     return result
 
 
+def phase_quadrature(realization: Profile) -> dict:
+    """Local inverse on H>0 via F=sinh(t), F_t²=1+F² (Kudryashov 2022)."""
+    t = sp.Dummy("t", real=True)
+    h = realization.implicit_polynomial
+    q0 = realization.initial_value
+    v0 = realization.initial_velocity
+    f = sp.sinh(t)
+    speed_squared = h.xreplace({Q: f}) / (1 + f**2)
+    if (
+        sp.trigsimp(f.diff(t) ** 2 - (1 + f**2)) != 0
+        or sp.simplify(v0**2 - h.xreplace({Q: q0})) != 0
+    ):
+        raise UnsupportedMath("quadrature compatibility not established")
+    return {
+        "factor": 1 + Q**2,
+        "orientation": -1 if v0.could_extract_minus_sign() else 1,
+        "phase_speed_squared": speed_squared,
+        "parameter": t,
+    }
+
+
 def solve_ansatz(
     equation: Equation,
     auxiliary: AuxiliaryEquation,
@@ -261,6 +302,9 @@ def solve_ansatz(
     auxiliary_conditions: Conditions = (),
     integrate_profile: bool = False,
     *,
+    expression: dict | str | int | None = None,
+    profile_power: int = 1,
+    denominator_degree: int = 0,
     elements: tuple[tuple[int, int, int], ...] = (),
     exact_weight: bool = True,
     operation: str = "solve",
@@ -276,8 +320,24 @@ def solve_ansatz(
     unresolved_systems: sp.Tuple | None = None,
 ) -> dict:
     timings = timings or Timings()
+    custom = None
+    if expression is not None:
+        try:
+            custom = compile_profile(expression, auxiliary)
+        except UnsupportedMath as error:
+            return {"status": "unsupported", "reason": str(error)}
+        if custom.weight > degree or (exact_weight and custom.weight != degree):
+            return {
+                "status": "unsupported",
+                "reason": f"computed expression weight {custom.weight} does not match degree {degree}",
+            }
+        auxiliary_conditions = conditions_unique(
+            auxiliary_conditions, custom.conditions
+        )
     raw_basis = (
-        auxiliary.custom_basis(elements)
+        ((custom.profile, custom.weight),)
+        if custom
+        else auxiliary.custom_basis(elements)
         if elements
         else auxiliary.basis(degree, family)
     )
@@ -286,7 +346,9 @@ def solve_ansatz(
             "status": "unsupported",
             "reason": "basis exceeds requested pole weight",
         }
-    requires_q = any(term.as_numer_denom()[1].has(Q) for term, _ in raw_basis)
+    requires_q = custom is None and any(
+        term.as_numer_denom()[1].has(Q) for term, _ in raw_basis
+    )
     requires_q |= any(power < 0 or log for power, _, log in elements)
     # Preserve the original domain of the legacy logarithmic and Laurent families.
     requires_q |= (
@@ -309,10 +371,34 @@ def solve_ansatz(
         value * monomial
         for value, (monomial, _) in zip(coefficients, basis, strict=True)
     )
-    leading = tuple(
-        value
-        for value, (_, weight) in zip(coefficients, basis, strict=True)
-        if weight == degree
+    if custom:
+        ansatz = custom.profile
+        coefficients = custom.coefficients
+        basis = ()
+        exact_weight = False
+    if auxiliary.id == "energy":
+        # Direct quadrature uses the identity map, with no amplitude gauge.
+        ansatz = Q
+        coefficients = ()
+        basis = ((Q, 1),)
+        exact_weight = False
+    if denominator_degree:
+        denominator_coefficients = tuple(
+            sp.Dummy(f"b{i}", real=True) for i in range(1, denominator_degree + 1)
+        )
+        ansatz /= 1 + sum(b * Q**i for i, b in enumerate(denominator_coefficients, 1))
+        coefficients += denominator_coefficients
+    ansatz = ansatz**profile_power
+    leading = (
+        ()
+        if auxiliary.id == "energy"
+        else tuple(
+            value
+            for value, (_, weight) in zip(
+                coefficients[: len(basis)], basis, strict=True
+            )
+            if weight == degree
+        )
     )
     leading_condition = (
         sp.Or(*(sp.Ne(value, 0) for value in leading))
@@ -320,6 +406,11 @@ def solve_ansatz(
         else None
     )
     evidence = {
+        **(
+            {"expression_weight": custom.weight, "profile_divisors": custom.divisors}
+            if custom
+            else {}
+        ),
         "auxiliary": auxiliary.id,
         "auxiliary_relation": auxiliary.rhs,
         "defining_relation": auxiliary.relation,
@@ -470,7 +561,11 @@ def solve_ansatz(
             if auxiliary.velocity is not None
             else None,
         )
-        polynomial = specialized.normal_form(ansatz.subs(values, simultaneous=True))
+        raw = ansatz.subs(values, simultaneous=True)
+        if raw.has(sp.nan, sp.zoo, sp.oo, -sp.oo):
+            algebra.preserve(branch, "undefined transformed profile")
+            continue
+        polynomial = specialized.normal_form(raw)
         # Build realizations before phase restoration, so Q' is always a phase derivative.
         phase_probe = sp.Dummy("phase", real=True)
         phase = equation.profile_phase().subs(values, simultaneous=True)
@@ -517,7 +612,12 @@ def solve_ansatz(
                     requires_q,
                     auxiliary_parameter_names,
                     extend_domain,
+                    tuple(d.subs(values, simultaneous=True) for d in custom.divisors)
+                    if custom
+                    else (),
                 )
+            if auxiliary.id == "energy" and realization.implicit_polynomial is not None:
+                candidate["quadrature"] = phase_quadrature(realization)
             if integration is not None:
                 # The constant is determined by the primitive along the profile.
                 # The original equation has no such parameter.

@@ -133,14 +133,14 @@ def test_http_fisher_report_and_sse_replay(tmp_path, mode):
                 await client.get(url + "/report", params={"format": "json"})
             ).json()
             assert report["research"]["analysis"]["logistic_degrees"] == [2]
-            assert report["protocol"] == {"research": 11, "report": 13}
+            assert report["protocol"] == {"research": 12, "report": 14}
             assert len(report["source"]["source_sha256"]) == 64
             assert [event["kind"] for event in report["events"][:3]] == [
                 "run_created",
                 "run_started",
                 "equation_analyzed",
             ]
-            assert report["events"][1]["payload"]["research_protocol_version"] == 11
+            assert report["events"][1]["payload"]["research_protocol_version"] == 12
             assert report["events"][1]["payload"]["source"] == report["source"]
             assert report["events"][-1]["kind"] == "run_finished"
             markdown_report = (await client.get(url + "/report")).text

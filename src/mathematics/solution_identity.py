@@ -60,6 +60,17 @@ def solution_identity(
     normalized_conditions.update(
         sp.Eq(symbol, value) for symbol, value in fixed.items()
     )
+    # For polynomial factors the nonzero product and its individual guards
+    # are equivalent over the reals. Leave rational and partial functions intact.
+    split = set()
+    for guard in normalized_conditions:
+        if isinstance(guard, sp.Unequality):
+            expr = guard.lhs - guard.rhs
+            if expr.is_Mul and expr.is_polynomial():
+                split.update(_condition(sp.Ne(term, 0), signs) for term in expr.args)
+                continue
+        split.add(guard)
+    normalized_conditions = split - {sp.S.true}
     profile = candidate["profile"].xreplace(fixed)
     if sp.count_ops(profile) <= 32 and profile.has(sp.exp, sp.tanh, sp.coth, sp.cosh):
         profile = sp.cancel(profile.rewrite(sp.exp))
@@ -75,7 +86,14 @@ def solution_identity(
             value = value.args[0]
         value = _exclusion_base(value.xreplace(restored))
         if value.is_zero is not False:
-            exclusions.add(value)
+            if value.is_Mul and value.is_polynomial():
+                exclusions.update(
+                    _exclusion_base(term)
+                    for term in value.args
+                    if term.is_zero is not False
+                )
+            else:
+                exclusions.add(value)
     profile = profile.xreplace(restored)
     periodic = set().union(
         *(item.atoms(JacobiSN, JacobiSNPrime) for item in (profile, *exclusions))

@@ -79,6 +79,7 @@ class ResearchState:
         self.priorities = dict(checkpoint.get("priorities", {}))
         self.previews = dict(checkpoint.get("previews", {}))
         self.resumed_from = checkpoint.get("resumed_from")
+        self.metrics["inherited_hypotheses"] = list(self.hypotheses)
         self.relationships = list(checkpoint.get("solution_relationships", []))
 
     def record_interrupted_operation(self) -> None:

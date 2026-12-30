@@ -7,6 +7,13 @@ from .base import AuxiliaryEquation, Profile, Q
 
 @dataclass(frozen=True)
 class Riccati(AuxiliaryEquation):
+    def element_weight(self, power: int, prime: int, log: int) -> int:
+        # In a linear degeneration Q' = b Q + c, Q' has polynomial
+        # degree at most one. Count possible poles at Q=0 separately.
+        if self.rhs.expand().coeff(Q, 2).is_zero is True:
+            return max(power + prime, log - power)
+        return super().element_weight(power, prime, log)
+
     def realizations(
         self,
         phase: sp.Expr,

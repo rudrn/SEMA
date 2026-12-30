@@ -98,7 +98,7 @@ class WeierstrassPPrime(sp.Function):
 
 
 class QuarticQ(sp.Function):
-    nargs = 8
+    nargs = (8, 9, 10, 11, 12)
 
     def fdiff(self, argindex: int = 1) -> sp.Expr:
         if argindex == 1:
@@ -116,7 +116,7 @@ class QuarticQPrime(QuarticQ):
         if argindex == 1:
             q = QuarticQ(*self.args)
             return sum(
-                i * c * q ** (i - 1) / 2 for i, c in enumerate(self.args[1:6]) if i
+                i * c * q ** (i - 1) / 2 for i, c in enumerate(self.args[1:-2]) if i
             )
         return sp.Function.fdiff(self, argindex)
 
@@ -261,7 +261,7 @@ class Jacobi(AuxiliaryEquation):
                 initial += "_"
             q0 = sp.Symbol(initial, real=True)
             radicand = polynomial.eval(q0)
-            if radicand.is_positive is False:
+            if polynomial.is_zero or radicand.is_positive is False:
                 return ()
             if self.velocity is not None:
                 speeds = (
@@ -274,7 +274,15 @@ class Jacobi(AuxiliaryEquation):
                 + quartic_profiles
                 + tuple(
                     Profile(
-                        QuarticQ(s, *(polynomial.nth(i) for i in range(5)), q0, speed),
+                        QuarticQ(
+                            s,
+                            *(
+                                polynomial.nth(i)
+                                for i in range(max(5, int(polynomial.degree()) + 1))
+                            ),
+                            q0,
+                            speed,
+                        ),
                         (sp.Gt(radicand, 0), *((sp.Eq(c3, 0),) if explicit else ())),
                         (),
                         "quartic",

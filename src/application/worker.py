@@ -19,14 +19,15 @@ from sema.mathematics.equation import InvalidEquation, UnsupportedMath
 from sema.mathematics.exposition import equation_evidence, original_latex
 from sema.mathematics.parser import parse_equation, parse_scalars
 from sema.mathematics.profiling import Profile
-from sema.mathematics.reduction import first_integral, reduce
+from sema.mathematics.reduction import energy_polynomial, first_integral, reduce
 from sema.mathematics.search import solve_ansatz
-from sema.mathematics.simplest_equations import configure
+from sema.mathematics.simplest_equations import Q, configure
+from sema.mathematics.simplest_equations.elliptic import Jacobi
 from sema.mathematics.simplest_equations.root import RootAuxiliary
 from sema.mathematics.solution_identity import profile_relation, proves_same_profile
 from sema.utils.serialization import decode, math_json
 
-MAX_OUTPUT = 4_000_000
+MAX_OUTPUT = 32 * 1024 * 1024
 
 
 @contextmanager
@@ -195,7 +196,19 @@ def execute(payload: dict, *, timer: OperationTimer | None = None) -> dict:
         parameters, conditions = parse_scalars(raw_parameters, symbols)
         equation = replace(equation, parameters=symbols)
         family = payload.get("family", "polynomial")
-        laws = configure(payload["auxiliary"], parameters)
+        if trial.auxiliary == "energy":
+            if parameters:
+                rhs = sum(parameters.get(f"c{i}", sp.S.Zero) * Q**i for i in range(9))
+            else:
+                try:
+                    rhs, constant = energy_polynomial(equation, Q)
+                except (UnsupportedMath, sp.PolynomialError) as error:
+                    return {"status": "unsupported", "reason": str(error)}
+                if constant is not None:
+                    symbols[constant.name] = constant
+            laws = (Jacobi("energy", 1, rhs, 2),)
+        else:
+            laws = configure(payload["auxiliary"], parameters)
         if trial.root_degree is not None:
             if (
                 family != "polynomial"
@@ -248,6 +261,9 @@ def execute(payload: dict, *, timer: OperationTimer | None = None) -> dict:
                 elements=tuple(
                     (item.q, item.velocity, item.log_derivative) for item in trial.basis
                 ),
+                expression=trial.model_dump()["expression"],
+                profile_power=trial.profile_power,
+                denominator_degree=trial.denominator_degree,
                 exact_weight=trial.exact_weight,
                 operation=trial.operation,
                 elimination=trial.elimination,

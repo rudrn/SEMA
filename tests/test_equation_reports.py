@@ -1,6 +1,6 @@
-"""Exhaustive reports for the seven PDE benchmarks.
+"""Research reports for the seven PDE benchmarks.
 
-Execute this file directly to regenerate the project reports through DeepSeek.
+Direct execution uses local heuristic search unless a model mode is requested.
 Pytest runs the same search and report checks without network access.
 """
 
@@ -390,7 +390,7 @@ async def regenerate_reports(
         for request in requests:
             if offline:
                 request = request.model_copy(
-                    update={"mode": "deterministic", "adaptive_search": True}
+                    update={"mode": "heuristic", "adaptive_search": True}
                 )
             queued = await manager.submit(request)
             finished = await manager.wait(queued["id"])
@@ -688,10 +688,16 @@ def test_reference_coverage_compares_profile_identity_and_domain():
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument(
+        "--mode",
+        choices=("heuristic", "agent", "llm_extension", "random_extension", "baseline"),
+        default="heuristic",
+    )
+    modes.add_argument(
         "--offline",
         action="store_true",
-        help="Search the entire enabled catalog without DeepSeek",
+        help="Alias for the default heuristic search",
     )
     parser.add_argument(
         "--compare-reference",
@@ -708,12 +714,15 @@ if __name__ == "__main__":
         matched, total = reference_coverage(reference, run)
         print(f"{matched}/{total} verified reference profiles recovered.")
         raise SystemExit(0)
-    settings = Settings(_env_file=None) if options.offline else Settings()
-    if not options.offline and (
+    settings = Settings()
+    if options.mode in {"agent", "llm_extension"} and (
         not settings.deepseek_api_key
         or not settings.deepseek_api_key.get_secret_value().strip()
     ):
         raise SystemExit(
             "DEEPSEEK_API_KEY is required to regenerate the agent reports."
         )
-    asyncio.run(regenerate_reports(settings, offline=options.offline))
+    requests = (
+        request_for(case).model_copy(update={"mode": options.mode}) for case in CASES
+    )
+    asyncio.run(regenerate_reports(settings, requests=requests))

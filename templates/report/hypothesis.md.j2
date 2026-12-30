@@ -1,8 +1,13 @@
 {% set degree = hypothesis.degree %}
 {% set root = hypothesis.get('root_degree') %}
 {% set attempt = hypothesis.get('result', {}) %}
-### Hypothesis {{ hypothesis_number }}. {{ auxiliary_title(hypothesis.auxiliary) }} auxiliary equation with a {{ hypothesis.get('family','polynomial') | replace('_',' ') }} ansatz of {{ 'degree' if hypothesis.auxiliary in ['logistic', 'riccati'] else 'weight' }} $N={{ degree }}$
+{% set transformed = hypothesis.get('denominator_degree') or hypothesis.get('profile_power',1)!=1 %}
+### Hypothesis {{ hypothesis_number }}. {% if hypothesis.auxiliary == 'energy' %}Local inversion of the energy integral{% elif hypothesis.get('expression') is not none %}{{ auxiliary_title(hypothesis.auxiliary) }} auxiliary equation with a rational differential expression{% elif transformed %}{{ auxiliary_title(hypothesis.auxiliary) }} auxiliary equation with a transformed profile{% else %}{{ auxiliary_title(hypothesis.auxiliary) }} auxiliary equation with a {{ hypothesis.get('family','polynomial') | replace('_',' ') }} ansatz of {{ 'degree' if hypothesis.auxiliary in ['logistic', 'riccati'] else 'weight' }} $N={{ degree }}${% endif %}
 
+{% if hypothesis.get('selector') %}
+{% if hypothesis.id in research.get('metrics', {}).get('inherited_hypotheses', []) %}This hypothesis was retained from the starting calculation. {% endif %}Selection: {{ {'extended_heuristic':'extended heuristic search','discovery':'model exploration', 'llm_extension':'model proposal', 'agent':'model', 'agent_batch':'planner within model-selected scope', 'random_extension':'seeded random control', 'baseline':'sequential search','heuristic':'heuristic search','deterministic':'deterministic search'}.get(hypothesis.selector, 'unspecified') }}.
+
+{% endif %}
 {% for result in attempt.get('components', [attempt]) %}
 {% set component_number = loop.index %}
 {% if attempt.get('components') %}
@@ -57,7 +62,19 @@ We seek a solution in the form
 $$y(z) = {{ paper(result.ansatz, ascending=true, root=root) }}$$
 
 {% set weight, matching = balance_weight(analysis, degree, hypothesis.get('root_degree')) %}
-{% if degree %}
+{% if hypothesis.auxiliary == 'energy' %}
+The map $y=Q$ has degree one. The local solution is obtained by quadrature, without imposing a unit pole order.
+{% elif result.get('expression_weight') is not none %}
+The reduced rational expression has nominal weight ${{ result.expression_weight }}$. Cancellation on a parameter branch may lower the order.
+{% for divisor in result.get('profile_divisors', []) %}
+The construction requires
+
+$$ {{ paper(divisor) }} \ne 0. $$
+
+{% endfor %}
+{% elif transformed %}
+The basis before transformation has weight ${{ degree }}$. The denominator has degree at most ${{ hypothesis.get('denominator_degree',0) }}$ and the quotient is raised to the power ${{ hypothesis.get('profile_power',1) }}$. These operations can change the pole order.
+{% elif degree %}
 {% if matching %}
 The dominant-balance analysis in Section 3 gives pole order $p={{ weight }}$, equal to the requested profile pole weight.
 {% else %}

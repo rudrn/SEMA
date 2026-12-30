@@ -47,7 +47,7 @@ async def worker(payload, _timeout):
     return math_json(execute(payload))
 
 
-def test_coverage_gives_each_auxiliary_a_balanced_turn_and_reserves_time():
+def test_coverage_gives_each_auxiliary_a_balanced_turn_and_full_operation():
     async def run():
         attempts = []
 
@@ -75,7 +75,7 @@ def test_coverage_gives_each_auxiliary_a_balanced_turn_and_reserves_time():
         "quartic",
     }
     assert all(weight == 2 for _, weight, _ in attempts)
-    assert 1.5 < attempts[0][2] <= 2
+    assert attempts[0][2] == 8
     assert [name for name, _, _ in attempts] == [
         name for name, _, _ in asyncio.run(run())
     ]

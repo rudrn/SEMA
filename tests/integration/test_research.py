@@ -428,3 +428,19 @@ def test_agent_can_select_a_symbolic_reduction_for_a_pde_without_input_phase():
         solution["verification"]["residual"]["text"] == "0"
         for solution in research["solutions"]
     )
+
+
+def test_worker_preserves_large_symbolic_records(monkeypatch, capsys):
+    import io
+    import sys
+
+    from sema.application import worker
+
+    record = {
+        "status": "inconclusive",
+        "unresolved_systems": [{"trace": "x" * 4_000_001}],
+    }
+    monkeypatch.setattr(worker, "execute", lambda payload, timer: record)
+    monkeypatch.setattr(sys, "stdin", io.StringIO("{}"))
+    worker.main()
+    assert worker.json.loads(capsys.readouterr().out) == record

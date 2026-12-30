@@ -38,6 +38,10 @@ def open_database(settings: Settings) -> Engine:
 
     try:
         with engine.begin() as connection:
+            # New research databases should release pages after successful export.
+            # Existing databases retain their layout without a blocking VACUUM.
+            if connection.exec_driver_sql("PRAGMA page_count").scalar_one() == 0:
+                connection.exec_driver_sql("PRAGMA auto_vacuum=FULL")
             connection.exec_driver_sql("PRAGMA journal_mode=WAL")
             connection.exec_driver_sql("BEGIN IMMEDIATE")
             version = connection.exec_driver_sql("PRAGMA user_version").scalar_one()

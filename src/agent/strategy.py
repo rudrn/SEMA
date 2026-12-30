@@ -1,9 +1,8 @@
 import json
-from collections import Counter
-from fractions import Fraction
 
 from sema.application.trial import SolveArgs
-from sema.tools.executor import ToolExecutor, trial_group
+from sema.tools.executor import ToolExecutor
+from sema.tools.planning import next_trial
 
 MIN_NONCONSTANT_HYPOTHESES = 2
 
@@ -27,61 +26,6 @@ def _evaluated_keys(tools: ToolExecutor) -> set[str]:
 
 def nonconstant_trials(tools: ToolExecutor) -> list[SolveArgs]:
     return tools.admissible_trials()
-
-
-def next_trial(tools: ToolExecutor, pending: list[SolveArgs]) -> SolveArgs:
-    if tools.request.mode == "baseline" or not tools.optimized:
-        if tools.request.mode == "baseline":
-            return pending[0]
-        orders = set(tools.state.analysis.get("pole_orders", []))
-        matching = (trial for trial in pending if trial.degree in orders)
-        return next(matching, pending[0])
-    analysis = tools.state.analysis
-    orders = {Fraction(order) for order in analysis.get("pole_orders", [])} | {
-        Fraction(item["pole_order"]["text"])
-        for item in analysis.get("fractional_pole_orders", [])
-    }
-    attempted = Counter()
-    auxiliary_attempts = Counter()
-    discoveries = Counter()
-    for item in tools.state.hypotheses.values():
-        if "group" not in item:
-            continue
-        group = item["group"]
-        attempted[group] += 1
-        if item["degree"]:
-            auxiliary_attempts[item["auxiliary"]] += 1
-        discoveries[group] += item.get("new_profiles", 0)
-
-    def priority(trial: SolveArgs) -> tuple:
-        group = trial_group(trial)
-        samples = attempted[group]
-        symbolic = sum(item.mode != "fixed" for item in trial.coefficients.values())
-        size = tools.complexity(trial)["score"]
-        override = tools.state.priorities.get(tools.trial_key(trial), 0)
-        balanced = (
-            Fraction(trial.degree, trial.root_degree or 1) in orders or not orders
-        )
-        seed = group == "base" and trial.family == "polynomial"
-        uncovered = not auxiliary_attempts[trial.auxiliary]
-        preferred = trial.auxiliary in tools.request.auxiliary_equations
-        return (
-            not balanced,
-            not uncovered,
-            uncovered and not seed,
-            uncovered and not preferred,
-            samples > 0 and override <= 0,
-            samples // 2 - override,
-            # In a new group, try the joint search before fixed-coefficient
-            # slices. The operation budget separately limits expensive systems.
-            bool(trial.coefficients)
-            and any(value.mode == "fixed" for value in trial.coefficients.values())
-            and not samples,
-            Fraction(size * (samples + 1), samples + 1 + min(2, discoveries[group])),
-            -symbolic,
-        )
-
-    return min(pending, key=priority)
 
 
 def planned_coverage(tools: ToolExecutor, reason: str | None = None) -> dict:
@@ -153,12 +97,16 @@ async def _retry_interrupted(tools: ToolExecutor) -> None:
             )
 
 
-async def complete_hypothesis_coverage(tools: ToolExecutor) -> None:
+async def complete_hypothesis_coverage(
+    tools: ToolExecutor, *, max_trials: int | None = None
+) -> None:
+    tools.selector = "heuristic" if tools.optimized else "deterministic"
+    if tools.request.mode == "baseline":
+        tools.selector = "baseline"
     exhaustive = (
-        tools.request.mode in {"baseline", "heuristic"}
+        tools.optimized
         or tools.limits.agent_steps is None
         or tools.request.adaptive_search
-        or tools.request.expand_auxiliary_search
     )
     if (
         exhaustive
@@ -187,6 +135,10 @@ async def complete_hypothesis_coverage(tools: ToolExecutor) -> None:
         if tools.trial_key(trial) in pending_keys
     ]
     while pending:
+        if max_trials is not None:
+            if max_trials == 0:
+                return
+            max_trials -= 1
         if (
             not exhaustive
             and evaluated_nonconstant_hypotheses(tools) >= MIN_NONCONSTANT_HYPOTHESES
@@ -197,7 +149,7 @@ async def complete_hypothesis_coverage(tools: ToolExecutor) -> None:
         await tools.state.event("coverage_hypothesis_selected", **trial.model_dump())
         await tools.dispatch("solve_with_ansatz", trial.model_dump_json())
 
-    if tools.state.resumed_from and tools.optimized:
+    if max_trials is None and tools.state.resumed_from and tools.optimized:
         retried = {item.get("retry_of") for item in tools.state.hypotheses.values()}
         for trial in nonconstant_trials(tools):
             key = tools.trial_key(trial)

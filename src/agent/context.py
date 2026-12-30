@@ -10,18 +10,25 @@ from .strategy import (
     planned_coverage,
 )
 
-MAX_CONTEXT_BYTES = 12_000
+MAX_CONTEXT_BYTES = 64_000
 
 
 def compact(value: object) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
-def prompt(tools: ToolExecutor) -> str:
-    return templates.get_template("agent/researcher.md.j2").render(
+def prompt(
+    tools: ToolExecutor,
+    template: str = "agent/researcher.md.j2",
+    *,
+    open_search: bool = False,
+) -> str:
+    catalog = tools.catalog()
+    return templates.get_template(template).render(
+        open_search=open_search,
         optimized=tools.optimized,
-        auxiliaries=[item["id"] for item in tools.catalog()],
-        families={family for item in tools.catalog() for family in item["weights"]},
+        auxiliaries=[item["id"] for item in catalog],
+        families={family for item in catalog for family in item["weights"]},
     )
 
 
@@ -84,6 +91,28 @@ def context(
         if tools.limits.tool_calls is None
         else tools.limits.tool_calls - state.tool_calls,
     }
+    if tools.optimized:
+        hypotheses = list(state.hypotheses.values())
+        summary.update(
+            reduced_equation=analysis.get("reduced_equation", {}).get("text", "")[:800],
+            recent_outcomes=[tools.observation(h) for h in hypotheses[-6:]],
+            unresolved_ids=[
+                h["id"]
+                for h in hypotheses
+                if h.get("branch_status") in {"unresolved", "timeout", "interrupted"}
+                or h.get("result", {}).get("unresolved_branches")
+            ][-12:],
+            pending_by_law=dict(
+                Counter(t["auxiliary"] for t in tools.pending_trials())
+            ),
+            recent_profiles=[
+                {"id": s["id"], "profile_preview": s["profile"]["text"][:180]}
+                for s in list(state.solutions.values())[-4:]
+            ],
+            remaining_tokens=tools.limits.tokens - state.tokens
+            if tools.limits.tokens
+            else None,
+        )
     messages = [
         {"role": "system", "content": system_prompt},
         {"role": "user", "content": compact(summary)},
@@ -92,6 +121,29 @@ def context(
         equation["assumptions"] = [item[:384] for item in equation["assumptions"]]
         summary["assumption_previews"] = True
         messages[-1]["content"] = compact(summary)
+    if history and len(compact(messages + history).encode()) > MAX_CONTEXT_BYTES:
+        # Preserve the assistant/tool pairing even for large coefficient systems.
+        # Mark previews explicitly so the model cannot treat them as full evidence.
+        available = MAX_CONTEXT_BYTES - len(compact(messages + history[:1]).encode())
+        preview_chars = max(0, available // (6 * max(1, len(history) - 1)) - 128)
+        history = [
+            history[0],
+            *(
+                {
+                    **item,
+                    "content": compact(
+                        {
+                            "truncated": True,
+                            "preview": item["content"][:preview_chars],
+                        }
+                    ),
+                }
+                for item in history[1:]
+            ),
+        ]
     if len(compact(messages + history).encode()) <= MAX_CONTEXT_BYTES:
         messages.extend(history)
+    elif history:
+        summary["previous_tool_results_omitted"] = True
+        messages[-1]["content"] = compact(summary)
     return messages

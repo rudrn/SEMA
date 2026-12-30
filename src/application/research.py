@@ -1,7 +1,8 @@
 import asyncio
 from collections.abc import Awaitable, Callable
-from dataclasses import asdict
+from dataclasses import asdict, replace
 
+from sema.agent.extension import discover, extend
 from sema.agent.harness import investigate
 from sema.agent.report_writer import record_narrative, write_narrative
 from sema.agent.state import EventSink, ResearchState
@@ -17,10 +18,45 @@ from sema.llm.base import ConfigurationError, Provider, ProviderError
 from sema.reporting.renderer import markdown
 from sema.tools.executor import BudgetExhausted, ToolExecutor
 
-from .contracts import ResearchRequest, RunStatus
+from .contracts import EXTENSIONS, ResearchRequest, RunStatus
 from .process import MathExecutor
 
-EXPANDED_AGENT_TIME_SHARE = 0.4
+
+async def _heuristic_then_agent(
+    tools: ToolExecutor, provider: Provider | None, total: Limits
+) -> tuple[RunStatus, str]:
+    """Finish and persist the base search before offering any work to the model."""
+    state = tools.state
+    try:
+        reason = await deterministic(tools)
+    except BudgetExhausted as error:
+        if str(error) != "cas_time":
+            raise
+        reason = "cas_time"
+    finally:
+        tools.limits = total
+
+    base_ids = list(state.solutions)
+    stage = {
+        "reason": reason,
+        "cas_seconds": state.metrics["cas_seconds"],
+        "tool_calls": state.tool_calls,
+        "solution_ids": base_ids,
+        "coverage": planned_coverage(tools, reason if reason == "cas_time" else None),
+    }
+    state.metrics["heuristic_stage"] = stage
+    await state.event("heuristic_stage_finished", **stage)
+    if (
+        not tools.needs_reduction
+        and "nonconstant" in tools.request.target_solution_types
+    ):
+        tools.operation_budget(total.tool_seconds)
+        if total.tool_calls is not None and state.tool_calls >= total.tool_calls:
+            raise BudgetExhausted("tool_calls")
+        await discover(tools, provider)
+    if reason == "cas_time":
+        return "budget_exhausted", "heuristic_cas_time"
+    return "completed", reason
 
 
 async def conduct(
@@ -36,7 +72,17 @@ async def conduct(
     state = ResearchState(emit)
     if checkpoint:
         state.restore(checkpoint)
-    tools = ToolExecutor(request, limits, state, math)
+    initial = limits
+    if request.mode == "heuristic_then_agent" and (
+        first := request.search_budget.heuristic_cas_seconds
+    ):
+        initial = replace(
+            limits,
+            cas_seconds=min(first, limits.cas_seconds)
+            if limits.cas_seconds is not None
+            else first,
+        )
+    tools = ToolExecutor(request, initial, state, math)
     if checkpoint:
         await state.event("research_resumed", source=state.resumed_from)
     outcome: tuple[RunStatus, str] | None = None
@@ -51,8 +97,13 @@ async def conduct(
                 tools.prepare_plan()
             if request.mode != "agent" or provider is None:
                 try:
-                    reason = await deterministic(tools)
-                    outcome = "completed", reason
+                    if request.mode == "heuristic_then_agent":
+                        outcome = await _heuristic_then_agent(tools, provider, limits)
+                    else:
+                        if request.mode in EXTENSIONS:
+                            await extend(tools, provider)
+                        reason = await deterministic(tools)
+                        outcome = "completed", reason
                 except BudgetExhausted as error:
                     outcome = "budget_exhausted", str(error)
                 if request.adaptive_search or tools.optimized:
@@ -74,41 +125,10 @@ async def conduct(
             exhaustive = limits.agent_steps is None
             try:
                 async with asyncio.timeout_at(deadline):
-                    agent_deadline = deadline
-                    if request.expand_auxiliary_search and deadline is not None:
-                        now = asyncio.get_running_loop().time()
-                        remaining = max(0, deadline - now)
-                        reserved = remaining * (1 - EXPANDED_AGENT_TIME_SHARE)
-                        cas = tools.budget()["cas_seconds"]
-                        if cas is not None:
-                            reserved = min(reserved, cas + min(2.0, cas / 4))
-                        agent_deadline = now + remaining - reserved
                     try:
-                        cas_left = tools.budget()["cas_seconds"]
-                        if request.expand_auxiliary_search and cas_left is not None:
-                            tools.coverage_cas_reserve = cas_left / 3
-                        try:
-                            async with asyncio.timeout_at(agent_deadline):
-                                outcome = (
-                                    "completed",
-                                    await investigate(tools, provider),
-                                )
-                        finally:
-                            tools.coverage_cas_reserve = 0.0
-                    except TimeoutError:
-                        state.record_interrupted_operation()
-                        await state.event(
-                            "agent_search_limit", reason="coverage_time_reserved"
-                        )
-                        outcome = "completed", "coverage_time_reserved"
+                        outcome = "completed", await investigate(tools, provider)
                     except BudgetExhausted as error:
-                        reason = str(error)
-                        outcome = (
-                            "completed"
-                            if reason == "coverage_cas_reserved"
-                            else "budget_exhausted",
-                            reason,
-                        )
+                        outcome = "budget_exhausted", str(error)
                     except ProviderError as error:
                         if not (exhaustive or request.expand_auxiliary_search):
                             raise
@@ -116,6 +136,13 @@ async def conduct(
                             "agent_provider_unavailable", reason=str(error)
                         )
                         outcome = "completed", "agent_provider_unavailable"
+                    if tools.optimized:
+                        await state.event(
+                            "agent_handoff",
+                            reason=outcome[1],
+                            pending=len(tools.pending_trials()),
+                            remaining=tools.budget(),
+                        )
                     await complete_hypothesis_coverage(tools)
             except (TimeoutError, BudgetExhausted) as error:
                 if isinstance(error, TimeoutError):
