@@ -1,47 +1,44 @@
-# Роль агента в поиске SEMA
+# Does the agent improve exact-solution search?
 
-## Сравнение от 26 декабря 2026 года
+**The pilots did not establish a consistent mathematical advantage over the heuristic.** A model sometimes selected a successful construction sooner. Several apparent gains disappeared after parameter and domain comparisons. The strongest practical reason to try a model is to explore an unresolved branch or an additional ansatz after saving the heuristic results.
 
-Проверяли, приносит ли управление поиском через DeepSeek дополнительные проверенные семейства по сравнению с эвристикой. Использовали реальный API Polza, модель `deepseek/deepseek-v4.1-flash`. Ответы модели только выбирают действия. В результат попадают профили с проверенной символьной невязкой в исходном уравнении.
+These are historical observations from December 2026. The original run archives were cleared after the experiments. The tables and source fingerprints below preserve the recorded results. The commands create new evidence using the current checkout. They cannot reconstruct a deleted run or guarantee the same answers. **Commands that select a model use a paid API.**
 
-Исходники серии поверх `8a371fc`, SHA-256 `1b7131ea5b4c1dc50dae839b4b838d05d33f17731c700c3c16714dc5590967cb`. Подсказка при ошибке в именах коэффициентов добавлена после измерений. Версии программ, полные ограничения и ход исследования хранятся в архивах запусков. Для запуска нужен ключ провайдера. Эталонные ответы модели не передавались.
+## How to interpret the tables
 
-На каждую из двух контрольных задач приходился один общий снимок после двух начальных вызовов эвристики. Снимок не входит в прирост или измеренное время. На каждое продолжение дано 120 секунд CAS. Общий предел 7200 секунд, одна операция до 600 секунд, 32 хода модели, 256 000 токенов, 512 инструментальных вызовов. Порядок перемешан с seed 42. Все четыре продолжения исчерпали именно экспериментальный бюджет CAS. Полное время включает обращения к модели и работу с состоянием. Сравнение при фиксированном полном времени требует отдельной серии.
+- Live trials used `deepseek/deepseek-v4.1-flash` through Polza. Reference formulas were reserved for evaluation. An accepted profile had a verified symbolic residual in the original equation.
+- A *profile* is a recorded realization. A *group* is a family under the grouping algorithm at the time. A new identifier or group does not prove a distinct mathematical solution.
+- Paired trials start from a common heuristic checkpoint. New counts and times exclude the prefix. Independent trials start from the input. Avoid comparing increments across different starting points.
+- CAS measures elapsed mathematical tool time. Search time also includes model calls and state management. Equal CAS limits do not imply equal wall time. Timeouts depend on system load.
+- A fallback is reported separately. A direct solver replay with a prescribed trial measures solver capability, not autonomous discovery.
 
-| Задача | Управление | Новые группы | Новые профили | Новые гипотезы | Таймауты | Время поиска, с | LLM, с | Токены |
+## 26 December — Model-directed continuation
+
+Source fingerprint on top of `8a371fc` was `1b7131ea5b4c1dc50dae839b4b838d05d33f17731c700c3c16714dc5590967cb`. Guidance for invalid coefficient names was added after measurement.
+
+Each control had one shared prefix of two heuristic tool calls. Each continuation received 120 seconds of CAS, 7,200 seconds of wall time, 600 seconds per operation, 32 model turns, 256,000 tokens and 512 tool calls. The schedule used seed 42. All four continuations exhausted CAS.
+
+| Problem | Strategy | New groups | New profiles | New trials | Timeouts | Search (s) | LLM (s) | Tokens |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
-| Осциллятор | Эвристика | 64 | 89 | 72 | 1 | 182,49 | 0 | 0 |
-| Осциллятор | Агент и автоматическое продолжение | 63 | 93 | 48 | 2 | 163,53 | 26,75 | 63 856 |
-| Дисперсионное | Эвристика | 30 | 42 | 16 | 1 | 126,64 | 0 | 0 |
-| Дисперсионное | Агент и автоматическое продолжение | 21 | 29 | 12 | 2 | 157,90 | 33,59 | 92 211 |
+| Oscillator | Heuristic | 64 | 89 | 72 | 1 | 182.49 | 0 | 0 |
+| Oscillator | Agent with automatic continuation | 63 | 93 | 48 | 2 | 163.53 | 26.75 | 63 856 |
+| Dispersive PDE | Heuristic | 30 | 42 | 16 | 1 | 126.64 | 0 | 0 |
+| Dispersive PDE | Agent with automatic continuation | 21 | 29 | 12 | 2 | 157.90 | 33.59 | 92 211 |
 
-Оба агентских запуска получили ответы и выполнили выбранные моделью гипотезы. В расширенном режиме часть CAS зарезервирована для обязательного покрытия. На осцилляторе из 63 групп девять впервые получены при прямом выборе моделью, ещё 54 при эвристическом продолжении. На дисперсионной задаче все 21 впервые получены по выбору модели. Такое первенство внутри запуска не свидетельствует об уникальности результата.
+The model selected the first discovery for nine oscillator groups. The automatic continuation supplied the remaining 54. On the dispersive problem all 21 groups first appeared after model choices. This attribution concerns the order within a run.
 
-### Что видно из формул
+**Dispersive problem.** The heuristic recovered all additional agent profile IDs. Its 13 extra records comprised seven Jacobi, four mixed Weierstrass and two cubic-law realizations.
 
-На дисперсионной задаче все новые идентификаторы профилей агента присутствуют у эвристики. В обратную сторону отсутствуют 13 записей, включая семь для Якоби, четыре для смешанного анзаца Вейерштрасса и две для кубического вспомогательного закона.
-
-На осцилляторе совпали 83 идентификатора. У эвристики дополнительно шесть записей с квартикой. Десять дополнительных записей агента соответствуют Риккати. С учётом их условий либо c = 0 и b² = 6, либо b = 0 и a = −3/(2c). В обоих случаях b² − 4ac = 6. После подстановки остаются профили
+**Oscillator.** The runs shared 83 IDs. Six quartic records appeared only in the heuristic run. The agent's ten additional Riccati records satisfied either $c=0,\ b^2=6$ or $b=0,\ a=-3/(2c)$. Both give $b^2-4ac=6$. The profiles reduce to
 
 $$
-y(z)=\pm\frac{\sqrt{6}}{2} F\left(\frac{\sqrt{6}}{2}(z-z_0)\right),\qquad F\in\{\tanh,\coth\}.
+y(z)=\pm\frac{\sqrt6}{2} F\left(\frac{\sqrt6}{2}(z-z_0)\right),
+\qquad F\in\{\tanh,\coth\}.
 $$
 
-Эвристика уже получила их при допустимом выборе a = 1, b = √6, c = 0. Для coth исключено z = z₀. Дополнительные знаменатели смешанного анзаца при вещественном аргументе требуют исключить значения ±1 у tanh либо coth, которые при конечном аргументе не достигаются. Проверено символьное совпадение всех десяти выражений с учётом обоих знаков b. Обратная независимость всех дополнительных записей эвристики не установлена. Число групп SEMA остаётся оценкой.
+The heuristic already contained these profiles at $a=1,b=\sqrt6,c=0$. Exclude $z=z_0$ for coth. Additional denominators exclude values $\pm1$ that neither function attains at finite real arguments. The symbolic comparison covered both signs of $b$. Independence of the six extra heuristic records remains unproved.
 
-### Вывод и приоритеты
-
-В этой парной серии добавочной математической находки модели не установлено. Два уравнения и один повтор на задачу недостаточны для вывода о превосходстве стратегии. Ранний отдельный эксперимент с одним выбором модели на осцилляторе при 120 секундах CAS дал те же 89 профилей, что и эвристика. На дисперсионной задаче тот выбор был отклонён, результаты резервной эвристики исключены из агентских.
-
-1. **Оставить эвристику исходной точкой.** Сохранять её результаты в контрольной точке перед передачей трудных ветвей модели. Не тратить модельные вызовы на штатный перебор и чтение уже проверенных невязок. В опыте с дисперсионным уравнением семь запросов касались чтения готовых проверок.
-2. **Давать модели конкретную нерешённую ветвь.** Передавать остаточную систему, ограничения, использованные исключения, найденные семейства и критерий успеха. Разрешить агенту выбирать альтернативное исключение, замену, новый базис или уточнение параметров, получать ответ CAS и менять план. Такая последовательность решений с обратной связью и есть содержательная роль агента. Однократный выбор из меню следует называть рекомендацией.
-3. **Разделить технические и математические затруднения.** Превышение времени или размера результата должен обрабатывать исполнитель. Модель нужна при содержательной неопределённости. На дисперсионной задаче шесть ошибок касались недопустимых имён коэффициентов. После серии инструмент перечисляет допустимые имена и объясняет, что решается автоматически.
-4. **Сначала сопоставлять формулы.** Учитывать специализации, фазу, области определения и ограничения до подсчёта прироста. Сохранять отдельные реализации при недоказанном соответствии. Оценивать качество по дополнительным проверенным семействам и сокращению нерешённых ветвей относительно снимка.
-5. **Проверять полезность на отложенных задачах.** Для каждой ветви сравнить продолжение эвристикой, случайное действие и агента с обратной связью. Повторить минимум пять раз с одинаковыми ресурсами. Отдельно измерить фиксированное полное время и фиксированное время CAS. Отказы API и резервный поиск выделять отдельно. Для вывода об эффективности требуется повторяемый прирост на новых задачах.
-
-## Воспроизведение парной серии
-
-Команда обращается к платному API. Случайное зерно задаёт порядок запусков. Ответы провайдера и точные моменты таймаутов могут различаться.
+### Run a new paired comparison
 
 ```sh
 d=.data/experiments/multistep-$(date +%Y%m%d-%H%M%S)
@@ -50,56 +47,52 @@ mkdir -p "$d"
 .venv/bin/python tests/evaluate_extensions.py "$d"
 ```
 
-## Контроль влияния ограничений
+### Separate solver replay
 
-Два выбора модели из короткой серии повторно переданы символьному ядру без подсказки ответов и без нового обращения к API. Для общей квартики степени анзаца 2 оставлены свободными все пять коэффициентов. Для Якоби степени 2 параметр m определялся из системы. Повторные расчёты исключены из парного сравнения.
+Two model choices were replayed locally without additional API calls. One used a degree-two ansatz with five free quartic coefficients. The other solved for the Jacobi parameter $m$ at degree two.
 
-- При трёх секундах обе попытки прерывались. На промежуточной конфигурации с 90 секундами Якоби дал шесть профилей. Для квартики после распространения нулевых множителей 18 ветвям не хватило времени проверки.
-- При 300 секундах на операцию передача данных квартики прервалась на прежней границе 4 000 000 байт. Увеличение одного таймаута не решило проблему.
-- При 600 секундах на операцию и пороге передачи 32 МиБ квартика за 243,69 с дала 18 проверенных непостоянных профилей. Размер сериализованного результата около 5,2 МБ. Остались 36 нерешённых случаев. Для 28 не установлен вещественный набор параметров, для восьми нелинейный решатель не подтвердил полноту перебора. Остановка проверки по времени больше не зафиксирована.
-- Якоби за 7,04 с дал шесть проверенных непостоянных профилей. Остались две нерешённые ветви.
+| Setting | Observation |
+|---|---|
+| 3 s | Both attempts timed out. |
+| 90 s | Jacobi gave six profiles. Verification ran out of time for 18 quartic branches after propagation of zero factors. |
+| 300 s | The quartic result exceeded the former 4,000,000-byte transfer limit. |
+| 600 s and 32 MiB transfer limit | The quartic produced 18 verified nonconstant profiles in 243.69 s with about 5.2 MB of output. Jacobi produced six in 7.04 s. |
 
-Число профилей здесь не измеряет прирост математически различных семейств. Результат показывает ценность сохранения трудных постановок для отдельного расчёта. Нельзя приписывать весь эффект увеличению времени, поскольку одновременно менялись обработка нулевых параметров и порог передачи данных.
+The quartic left 36 unresolved cases. Real feasibility was undecided in 28, and nonlinear elimination could not certify exhaustiveness in eight. Two Jacobi branches remained unresolved. Time, zero-factor handling and output capacity changed together. These observations cannot isolate the effect of a longer timeout.
 
-## Поиск вне стандартного плана
+## 26 December — Proposals beyond the catalog
 
-Режим `discovery` проверен отдельной парной серией с живым API Polza на модели `deepseek/deepseek-v4.1-flash`. Отпечаток исходников `5ca381e8574f50be8546febc435e585958ffd3bb829fa3568f969128ff9641e1`. Обе стратегии получили один снимок на задачу после восьми вызовов инструментов вместо двух в предыдущих сериях. Прирост от разных стартовых точек напрямую не сравнивается. На продолжение отведено 120 секунд CAS. Имена и ручные подсказки удалены. Формулы сравнивались после поиска.
+Source fingerprint `5ca381e8574f50be8546febc435e585958ffd3bb829fa3568f969128ff9641e1`. Each blind continuation started after eight calls and received 120 seconds of CAS. All four reached this limit.
 
-| Задача | Режим | Новые группы | Новые профили | Прямо от модели, профили | Секунды поиска | Токены |
+| Problem | Strategy | New groups | New profiles | Model-selected profiles | Search (s) | Tokens |
 |---|---|---:|---:|---:|---:|---:|
-| Осциллятор | heuristic | 62 | 85 | — | 218,77 | 0 |
-| Осциллятор | discovery | 62 | 85 | 27 | 350,43 | 161 133 |
-| Дисперсионное | heuristic | 10 | 14 | — | 128,96 | 0 |
-| Дисперсионное | discovery | 7 | 10 | 0 | 234,19 | 129 841 |
+| Oscillator | heuristic | 62 | 85 | — | 218.77 | 0 |
+| Oscillator | discovery | 62 | 85 | 27 | 350.43 | 161 133 |
+| Dispersive PDE | heuristic | 10 | 14 | — | 128.96 | 0 |
+| Dispersive PDE | discovery | 7 | 10 | 0 | 234.19 | 129 841 |
 
-Модель выбирала один собственный анзац за ход. Провайдер вернул 42 ответа. До ядра дошли 32 попытки, из них 14 оказались неподдерживаемыми. На дисперсионной задаче после повторного отклонения предложения поиск продолжила эвристика. На осцилляторе последний ответ был обрезан провайдером по длине. Все четыре продолжения исчерпали выделенное время CAS.
+There were 42 provider replies and 32 attempted constructions, of which 14 were unsupported. A repeated rejection returned the dispersive search to the heuristic. The provider truncated the last oscillator response.
 
-На осцилляторе 25 профилей получены из предложенного моделью базиса
+On the oscillator, 25 profiles came from
 
 $$
 y=AQ+B\frac{Q'}{Q},\qquad (Q')^2=c_2Q^2+Q^4.
 $$
 
-Коэффициент c₂ определялся вместе с амплитудами. В частности, при c₂ = −3 получены реализации через секанс. Ещё два профиля появились через явный выбор формы sn. Для всех 27 у эвристики совпали выражения, нормализованные условия и исключённые точки. На дисперсионной задаче все идентификаторы запуска discovery присутствуют у эвристики, четыре идентификатора эвристики отсутствуют в обратном направлении. Все итоговые символьные проверки имеют нулевую невязку. Доказанного нового семейства относительно эвристики в этой серии нет.
+Solving for $c_2$ with the amplitudes yielded secant realizations at $c_2=-3$. Explicit sn selection supplied two more profiles. All 27 matched heuristic formulas, normalized conditions and exclusions. Later changes added weight checks, rejection feedback, recognition of matching sn laws, truncation diagnostics and an increase from 4,096 to 8,192 response tokens for discovery.
 
-По итогам серии добавлены предварительная проверка весов базиса, объяснение отказа, распознавание стандартного sn при совпадении законов и отдельная диагностика обрезанного ответа. Потолок ответа discovery поднят с 4096 до 8192 токенов. Эти изменения проверяются локальными тестами. Приведённые цифры измерены до них. Команда для повторения находится в разделе «Исследование за пределами плана» README.
+## 26 December — Delegated batches
 
-План следующего эксперимента — выделить именно нерешённые ветви после насыщения стандартного поиска. Сравнить продолжение той же ветви моделью и альтернативным символьным исключением. Измерять сокращение остаточных систем и дополнительные семейства с проверкой условий. Две уже использованные задачи пригодны для регрессии, для оценки обобщения потребуется независимая выборка.
+Source fingerprint `14700ac4ee6252cc2615a49c8364ec0543c85d9474964a7284d8955970f29466`. Each run began after two heuristic calls and used 120 seconds of CAS. Both left work pending.
 
-## Управление сериями через инструменты
-
-При проверке расширенного режима `agent` с инструментом `search_batch` провели два запуска через Polza с `deepseek/deepseek-v4.1-flash`. Отпечаток серии `14700ac4ee6252cc2615a49c8364ec0543c85d9474964a7284d8955970f29466`. В каждом запуске после двух начальных вызовов эвристики модель выбирала инструменты до исчерпания 120 секунд CAS. Время подготовки снимка исключено. Обе задачи остались частично исследованными.
-
-| Задача | Ходы модели | Серии | Проверки внутри серий | Прямые проверки | Прирост профилей | Время поиска, с | Токены |
+| Problem | Turns | Batches | Trials in batches | Direct trials | New profiles | Search (s) | Tokens |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Осциллятор | 21 | 9 | 50 | 2 | 46 | 192,56 | 182 544 |
-| Дисперсионное уравнение | 6 | 5 | 17 | 0 | 43 | 138,86 | 44 130 |
+| Oscillator | 21 | 9 | 50 | 2 | 46 | 192.56 | 182 544 |
+| Dispersive PDE | 6 | 5 | 17 | 0 | 43 | 138.86 | 44 130 |
 
-На осцилляторе модель запросила уравнение и баланс. В первой серии она выбрала полиномиальные анзацы веса 1 для Якоби, квартики и Вейерштрасса с остановкой после первого прироста. Сработала пятая попытка. Далее модель запросила анзацы Лорана, смешанные анзацы и логарифмические производные, изучала остаточные системы и повторила две проверки с другой стратегией исключения. Один запрос с неверным идентификатором отклонён. После эксперимента добавлена подсказка о допустимых идентификаторах. На второй задаче первые три серии остановились после получения новых профилей, затем модель запросила десять проверок полиномиальных и эллиптических анзацев с производными.
+The model first inspected the oscillator and balance, then requested polynomial trials of weight one with an early stop at the first new profile. The fifth trial succeeded. Later requests included Laurent, mixed and logarithmic expansions, residual system inspection and two alternate elimination attempts. An invalid ID was rejected. Guidance on identifiers was added afterwards. For the dispersive problem the first three batches stopped at new profiles, followed by a request for ten polynomial and derivative trials.
 
-Все новые профили получены внутри делегированных серий. В обоих архивах проверены статусы и нулевые символьные невязки. Прирост канонических групп составил 39 и 31 соответственно. В очередях остались 57 и 103 испытания. В историческом запуске эвристики с двумя начальными вызовами было 89 и 42 новых профиля. На осцилляторе все идентификаторы нового запуска уже встречались. На второй задаче пять идентификаторов встречаются только в новом запуске, четыре только в историческом. Эквивалентность формул по этим различиям не установлена. Сравнение с исторической серией носит справочный характер, поскольку версия кода изменилась. Этот опыт проверял управление инструментами, а не статистическое преимущество агента.
-
-Команда воспроизведения использует платный API.
+All new profiles came through delegated batches. The runs added 39 and 31 groups and left 57 and 103 trials pending, respectively. Historical heuristic runs added 89 and 42 profiles. All oscillator IDs from the new run appeared in that earlier search. Five dispersive IDs occurred only in the new run and four only in the earlier one. Their mathematical equivalence was unresolved.
 
 ```sh
 d=.data/experiments/adaptive-$(date +%Y%m%d-%H%M%S)
@@ -108,245 +101,136 @@ mkdir -p "$d"
 .venv/bin/python tests/evaluate_extensions.py "$d"
 ```
 
-Для нового парного сравнения укажите `--modes heuristic agent`.
+For a paired comparison on the current checkout, select `--modes heuristic agent`.
 
-## Проверка общей методики на двух новых задачах
+## 26–27 December — Two held-out equations
 
-26–27 декабря 2026 года. Серия с отпечатком `6e44538847c2c3265d7bcf02333514db45cac44252d80ab9128d5451d77cf2f6`. Для каждой задачи один снимок после двух начальных вызовов эвристики, одна пара продолжений, 120 секунд CAS на каждое. Режим agent использовал реальную модель `deepseek/deepseek-v4.1-flash` через Polza с общей инструкцией по работам 2005, 2012 и 2022 годов. Сравнение проверяет работу двух стратегий. Для оценки причинного эффекта самой инструкции потребовалась бы контрольная группа с предыдущим промптом.
+Source fingerprint `6e44538847c2c3265d7bcf02333514db45cac44252d80ab9128d5451d77cf2f6`. The model received the shared methodology from the three papers. Each equation had one pair of continuations after two prefix calls. All reached 120 seconds of CAS. Both agent runs executed model choices without fallback.
 
-| Уравнение | Режим | Попытки | Прирост групп | Прирост профилей | Поиск, с | LLM, с | Токены |
+| Equation | Strategy | Trials | New groups | New profiles | Search (s) | LLM (s) | Tokens |
 |---|---|---:|---:|---:|---:|---:|---:|
-| y″ + y + y³ = 0 | heuristic | 89 | 4 | 4 | 151,08 | 0 | 0 |
-| y″ + y + y³ = 0 | agent | 61 | 0 | 0 | 254,24 | 43,77 | 136 918 |
-| u_t + u u_x − u_xx − u + u³ = 0 | heuristic | 54 | 66 | 100 | 173,03 | 0 | 0 |
-| u_t + u u_x − u_xx − u + u³ = 0 | agent | 63 | 16 | 34 | 197,78 | 30,20 | 138 821 |
+| y″ + y + y³ = 0 | heuristic | 89 | 4 | 4 | 151.08 | 0 | 0 |
+| y″ + y + y³ = 0 | agent | 61 | 0 | 0 | 254.24 | 43.77 | 136 918 |
+| u_t + u u_x − u_xx − u + u³ = 0 | heuristic | 54 | 66 | 100 | 173.03 | 0 | 0 |
+| u_t + u u_x − u_xx − u + u³ = 0 | agent | 63 | 16 | 34 | 197.78 | 30.20 | 138 821 |
 
-Все четыре запуска исчерпали бюджет CAS. Оба агентских запуска прошли без резервной подмены. Оба режима получили восемь исходных профилей для ПДУ и ноль для ОДУ. Эти профили исключены из прироста. Все принятые профили имеют статус verified и нулевую символьную невязку в архиве. На ПДУ из 34 дополнительных профилей агентского продолжения 33 совпали с эвристикой по формуле, нормализованным условиям и исключениям. Последняя пара совпала по тождеству coth(s) = 1/tanh(s) на вещественной оси при s ≠ 0 с одинаковыми условиями на параметры. Прямых находок сверх эвристики нет. Независимость остальных групп эвристики не доказана.
+The initial PDE checkpoint contained eight profiles and the ODE checkpoint none. Of 34 additional agent PDE profiles, 33 matched heuristic expressions, normalized restrictions and exclusions. The remaining pair matched by $\coth(s)=1/\tanh(s)$ for real $s\ne0$. No added mathematical family was established.
 
-### Разбор пропуска на осцилляторе
+**Why the oscillator was missed.** Both strategies retained the complex amplitudes $\pm i\sqrt2$ and tried a weight-one general quartic with free coefficients. Four candidates were inconclusive. The equalities $c_1=c_3=0,\ c_2=-1$ cancel the residual, but a radical reality condition obstructed polynomial Gröbner reduction. The heuristic also reached polynomial and mixed trials solving for all five coefficients. The model did not reach those trials within the budget.
 
-Обе стратегии сохранили комплексные амплитуды ±i√2 и проверили анзац веса 1 с общей квартикой со свободными коэффициентами. В начальной версии четыре кандидата получили inconclusive. Равенства c₁ = c₃ = 0 и c₂ = −1 зануляют невязку, но выражение для условия вещественности радикала мешало построить полиномиальный базис Грёбнера. Эвристика также дошла до полиномиального и смешанного анзацев с пятью определяемыми коэффициентами квартики, которые дали проверенные профили. Агент до этих двух гипотез за выделенный бюджет не дошёл.
+A later general verification step substituted unconditional single-symbol equalities with rational numerical coefficients. The original constraints still had to hold for the witness. A local replay of the free-coefficient hypothesis verified four records. These were excluded from the autonomous comparison.
 
-После серии верификатор получил общий предварительный шаг. Он выделяет безусловные равенства с одним символом и рациональными числовыми коэффициентами. Подстановка таких значений используется для доказательства тождества и поиска вещественного свидетеля. Свидетель проверяется по исходному набору ограничений. Параметрические множители не делятся и исходные ограничения сохраняются.
+## 28 December — Independent extensions
 
-В отдельном повторе сохранённой гипотезы со свободными коэффициентами без LLM получены четыре проверенные записи. Это регрессионная проверка одной гипотезы, не четыре новых независимых семейства и не пересчитанный результат автономной серии. Сравнение выше оставлено без изменений. Команда для нового опыта с текущим кодом приведена в [описании контрольных задач](../benchmarks/README.md#held-out-tasks-for-the-shared-method-instructions).
-
-## 28 декабря 2026 года. Независимые запуски с расширением гипотез
-
-Пилот сравнивает обычный план, детерминированное расширение и предложения DeepSeek через Polza. Одна попытка в каждой ячейке. Две задачи подобраны для проверки применимости преобразований, поэтому эксперимент не измеряет обобщение на случайную выборку. Отпечаток серии `36ed7dd6186e7f64af4fea1a68714c352831ef301df71ea8b11cdec8cf9902d7`. После серии уточнены подписи гипотез в отчётах и запись ограничений знаменателя. Исходные результаты сохранены.
+Source fingerprint `36ed7dd6186e7f64af4fea1a68714c352831ef301df71ea8b11cdec8cf9902d7`. One fresh blind run per cell compared the ordinary plan, deterministic extension and model proposals. The two equations were chosen to exercise transformations. Each extension began after two heuristic trials.
 
 ```sh
 .venv/bin/python bin/run_benchmark.py benchmarks/extension/sextic.json benchmarks/extension/drift.json --blind --modes discovery extended_heuristic heuristic --cas-seconds 30 --agent-steps 6 --tool-seconds 12 --data-dir .data/experiments/independent-1228
 ```
 
-Во всех шести запусках анализ выполнен заново, без снимков, названий уравнений и эталонных ответов. Модель `deepseek/deepseek-v4.1-flash`. После двух начальных эвристических гипотез каждый расширенный режим мог сделать до шести предложений. Затем остаток бюджета возвращался базовому поиску. Лимит CAS исчерпан в каждом случае. Полное время включает обращения к модели и накладные расходы поиска. Издержки рендеринга в эту метрику не входят.
-
-| Уравнение | Фактический режим | Попытки | Профили | Группы | CAS, с | Поиск, с | Токены |
+| Problem | Effective strategy | Trials | Profiles | Groups | CAS (s) | Search (s) | Tokens |
 |---|---|---:|---:|---:|---:|---:|---:|
-| A | heuristic | 48 | 0 | 0 | 30,00 | 32,50 | 0 |
-| A | extended_heuristic | 21 | 2 | 2 | 30,00 | 33,85 | 0 |
-| A | discovery | 47 | 2 | 2 | 30,00 | 60,19 | 52 205 |
-| B | heuristic | 53 | 54 | 35 | 30,03 | 44,79 | 0 |
-| B | extended_heuristic | 57 | 56 | 35 | 30,00 | 45,98 | 0 |
-| B | discovery_with_fallback | 53 | 54 | 35 | 30,05 | 57,15 | 14 763 |
+| A | heuristic | 48 | 0 | 0 | 30.00 | 32.50 | 0 |
+| A | extended_heuristic | 21 | 2 | 2 | 30.00 | 33.85 | 0 |
+| A | discovery | 47 | 2 | 2 | 30.00 | 60.19 | 52 205 |
+| B | heuristic | 53 | 54 | 35 | 30.03 | 44.79 | 0 |
+| B | extended_heuristic | 57 | 56 | 35 | 30.00 | 45.98 | 0 |
+| B | discovery_with_fallback | 53 | 54 | 35 | 30.05 | 57.15 | 14 763 |
 
-**A.** Для \(y''+y+y^5=0\) оба расширения получили
-\((y')^2=C-y^2-y^6/3\). Обе ориентации параметризованы на интервале положительности правой части, с одинаковыми условиями и начальной точкой. Их совпадение проверено по формулам и ограничениям. Два направления движения по одному уровню энергии не доказывают наличия двух независимых семейств. Модель выбрала закон энергии после двух попыток с квартикой. Базовый план в отведённое время решений не дал.
+**A. Sextic energy.** For $y''+y+y^5=0$ both extensions obtained $(y')^2=C-y^2-y^6/3$. The two orientations had matching conditions and initial point on an interval where the right side is positive. They trace the same energy level.
 
-**B.** Для \(y''+3y'+2y-2y^3=0\) модель предложила производную вспомогательной функции с весом выше заявленного. Коэффициент квадратичного члена был задан нулём, а проверка веса использовала общую оценку для Риккати. Это консервативное ограничение предварительной проверки. После отклонения модель остановилась, все 54 профиля получены эвристикой. Ошибок связи не было. Совпали все 54 идентификатора с базовым запуском. Две дополнительные записи расширенного контроля дают те же \(\pm1/(1+\exp(z-z_0))\) без координатных исключений, с условием \(a_2\ne0\) на отсутствующий в профиле коэффициент. Обе формулы доступны и без этого условия. Набор групп не вырос.
+**B. Drift.** For $y''+3y'+2y-2y^3=0$, a proposed derivative exceeded the generic Riccati weight. Its quadratic coefficient was fixed at zero, making the generic estimate too conservative. The fallback row cannot be treated as an independent agent result.
 
-У каждой принятой записи проверены статус и нулевая символьная невязка в архиве. Прироста сверх расширенного контроля от модели не обнаружено. Для B чистого агентского результата нет. Эту серию нельзя использовать для оценки статистической значимости или влияния одного изменения промпта.
+### Follow-up on B
 
-### Отдельная проверка B после исправления предварительной оценки
+After the worker began using the actual linear law for this degeneracy, the previously rejected trial reached an inconsistent system. A separate fresh run with fingerprint `d06156276a4f11af9b6490434aaadee57fc44da4c0935fd5d10321e6221057eb` used the same budget. It does not replace the fallback row.
 
-При нулевом квадратичном коэффициенте Риккати ядро теперь определяет вес производной по линейному закону. Отдельный повтор ранее отклонённого анзаца дошёл до несовместной системы. Затем выполнен новый независимый запуск B без снимка, со старым бюджетом и новым отпечатком `d06156276a4f11af9b6490434aaadee57fc44da4c0935fd5d10321e6221057eb`. Он не заменяет строку с fallback.
+Of six proposals, three reached the worker and three repeated planned or attempted trials. The run recorded 55 attempts, 54 verified profiles, 37 groups, 30.05 seconds CAS, 18.33 seconds API, 61.54 seconds search time and 43,191 tokens. Four Riccati records reduced to
 
-Модель выбрала другую последовательность. Из шести предложений три проверены ядром и три уже входили в план или повторяли попытки. Специализация Риккати с нулевым свободным членом дала четыре записи. Всего 55 испытаний, 54 проверенных профиля, 37 групп, 30,05 с CAS, 18,33 с API, 61,54 с поиска, 43 191 токен. Резервного переключения не было.
+$$
+y(z)=\pm\frac{1-F((z-z_0)/2)}{2},\qquad F\in\{\tanh,\coth\}.
+$$
 
-Четыре профиля от модели после точного сокращения имеют вид
-\(\pm(1-F((z-z_0)/2))/2\), где \(F=\tanh\) или \(F=\coth\).
-У второй пары исключено \(z=z_0\). Обе контрольные стратегии первой серии содержат эти же профили с совпадающими исключениями. Оставшийся ненулевой параметр вспомогательного закона сокращается в обоих представлениях. Две дополнительные группы в метрике не подтверждают новизну. Версии кода различаются, поэтому повтор не служит парным сравнением скорости.
+The coth profiles exclude $z=z_0$. The remaining nonzero law parameter cancels. Both original controls contained the same profiles and exclusions. The two additional groups do not establish novelty. The source change also prevents a paired speed comparison.
 
-## 28 декабря 2026 года. Три более сложные задачи
+## 28 December — Three harder problems
 
-По одному независимому запуску каждой стратегии на каждую задачу. Входы и
-[команды воспроизведения](../benchmarks/README.md#higher-order-and-fractional-balance-challenges)
-отделены от [контрольных тождеств](../tests/test_challenge_references.py).
-Задачи составлены для проверки конкретных математических трудностей. Они не
-образуют репрезентативной случайной выборки. Никаких изменений поискового кода
-между этими девятью опытами не было. Отпечаток
-`d06156276a4f11af9b6490434aaadee57fc44da4c0935fd5d10321e6221057eb`.
+Source fingerprint `d06156276a4f11af9b6490434aaadee57fc44da4c0935fd5d10321e6221057eb`. The [challenge inputs and commands](../benchmarks/README.md#higher-order-and-fractional-balance-challenges) are separated from the [reference identities](../tests/test_challenge_references.py). The nine trials used the same code. Problems ran in parallel in separate stores. Strategies ran sequentially within each problem in rotated order. Each fresh run allowed 60 seconds CAS, 20 seconds per call and up to ten extension proposals.
 
-Каждое уравнение получило отдельное хранилище. Три задачи выполнялись
-параллельно, режимы внутри одной задачи последовательно с ротацией порядка.
-Новых задач из снимков не создавали. На запуск выделено 60 с CAS, до 20 с
-на вызов и до 10 предложений расширения. Время CAS измеряет прошедшее время
-работы математических инструментов, поэтому загрузка компьютера может влиять
-на покрытие. Полное время поиска включает ожидание модели и сохранение состояния.
-Модель через Polza — `deepseek/deepseek-v4.1-flash`.
+| Problem | Strategy | Trials | Records | Groups | Search (s) | Tokens | Reference found by |
+|---|---|---:|---:|---:|---:|---:|---|
+| A | heuristic | 47 | 8 | 8 | 122.97 | 0 | Heuristic |
+| A | extended_heuristic | 13 | 0 | 0 | 74.76 | 0 | Missed |
+| A | discovery | 48 | 4 | 4 | 178.74 | 80 566 | Model |
+| B | heuristic | 25 | 14 | 14 | 64.65 | 0 | Heuristic |
+| B | extended_heuristic | 22 | 6 | 6 | 67.96 | 0 | Heuristic |
+| B | discovery | 6 | 8 | 4 | 114.62 | 105 919 | Missed |
+| C | heuristic | 13 | 20 | 14 | 70.02 | 0 | Heuristic |
+| C | extended_heuristic | 13 | 4 | 2 | 65.02 | 0 | Missed |
+| C | discovery | 19 | 28 | 20 | 119.82 | 100 382 | Heuristic |
 
-### A. Переменная инерция
+### A. Variable inertia
 
-\[
+$$
 (1+y^2)y''+y(y')^2+y-6y^5=0.
-\]
+$$
 
-Умножение на \(2y'\) даёт первый интеграл
-\((1+y^2)(y')^2+y^2-2y^6=C\). При \(C=1\) получаем
-\((y')^2=2y^4-2y^2+1=2(y^2-1/2)^2+1/2\).
-Эту проверку выполняли отдельно от поиска. Уравнение с переменной инерцией
-не проходит автоматическую редукцию для постоянного старшего коэффициента.
+Multiplication by $2y'$ gives $(1+y^2)(y')^2+y^2-2y^6=C$. At $C=1$ the squared velocity is $2y^4-2y^2+1=2(y^2-1/2)^2+1/2$. This independent check was outside the search. The equation falls outside the automatic constant-leading-coefficient reduction.
 
-После нескольких неудачных предложений модель оставила только член \(aQ\)
-и запросила совместное определение всех пяти коэффициентов квартики.
-Затем она предложила дробь \(aQ/(1+bQ)\). Для обеих форм \(f(Q)\)
-из сохранённого закона \((Q')^2=H(Q)\) точным сокращением получено
-\(f_Q^2 H=2 f^4-2 f^2+1\). Четыре записи описывают один уровень энергии
-в двух направлениях. У дроби остаётся ограничение \(1+bQ\ne0\).
-Решение локальное. Наличие положительной правой части не гарантирует
-ограниченности при всех вещественных значениях аргумента.
+The model proposed $aQ$ with all five quartic coefficients to solve, then $aQ/(1+bQ)$. Both maps $f(Q)$ satisfied $f_Q^2H=2f^4-2f^2+1$ under the saved law $(Q')^2=H(Q)$. Four records describe one energy level with two orientations. The rational map requires $1+bQ\ne0$. Positive squared velocity does not guarantee a globally bounded solution.
 
-После обнаружения гипотезы на отдельном процессе повторили четыре варианта
-с лимитом 20 с. Базис Q дал две проверенные записи за 0,56 и 0,58 с при
-прямом и обратном порядке исключения. Базис 1, Q также сработал за 5,07 и
-1,31 с соответственно. Время относится к единичным измерениям. Эти повторы
-проверяют возможности решателя при заданной гипотезе и не входят в оценку
-автономного поиска.
+The first verified profile appeared at 44.60 seconds for discovery and 94.11 seconds for the heuristic, including 5.55 and 45.58 seconds of mathematical attempts respectively. The heuristic later reached the same energy level. Separate local replays with a 20-second limit took 0.56 and 0.58 seconds with basis $Q$, and 5.07 and 1.31 seconds with basis $1,Q$ in forward and reverse order. These replays were excluded from the comparison.
 
-### B. Фронт с реакцией пятой степени
+### B. Quintic front
 
-\[
+$$
 u_t-u_{xx}-u+u^5=0,\qquad
-u=\left(1+\exp(2x/\sqrt3-8t/3-z_0)\right)^{-1/2}.
-\]
+u=(1+\exp(2x/\sqrt3-8t/3-z_0))^{-1/2}.
+$$
 
-Обе эвристики воспроизвели этот фронт. В их неявной записи при \(Q(0)=1/2\)
-скорость равна \(-1/4\), что выбирает убывающую логистическую ветвь.
-В агентском запуске все восемь записей имеют \(\omega=0\).
-Четыре предложения, принятые как дополнительные профили после снятия
-требования точного веса, повторяют четыре исходные записи. Совпадают формулы,
-начальные данные, подстановки и исключения. Удалённое условие ненулевой
-амплитуды следует из \(c_2 c_4\ne0\). Модель потратила часть ходов на
-несовместимые с корневой заменой базисы.
+Both deterministic strategies recovered the front. At $Q(0)=1/2$, the velocity $-1/4$ selects the decreasing logistic branch. All eight records in discovery had $\omega=0$. Removing the exact-weight requirement duplicated four initial records. Their conditions already implied nonzero amplitude through $c_2c_4\ne0$. Several proposals used bases incompatible with the root substitution.
 
-### C. Модифицированное уравнение Кавахары
+### C. Modified Kawahara equation
 
-\[
-u_t+u^2u_x+u_{xxx}-u_{xxxxx}=0,\quad
+$$
+u_t+u^2u_x+u_{xxx}-u_{xxxxx}=0,\qquad
 u=\frac{3}{\sqrt{10}}\operatorname{sech}^2
 \left(\frac{x-4t/25}{\sqrt{20}}-z_0\right).
-\]
+$$
 
-Базовая эвристика и эвристическая часть гибридного режима воспроизвели
-импульс при \(k=1/\sqrt{20}\). Расширенный контроль нашёл только четыре
-эллиптические реализации с фиксированными инвариантами.
+The heuristic and the heuristic portion of discovery recovered this pulse at $k=1/\sqrt{20}$. The extended control returned four elliptic realizations with fixed invariants.
 
-Модель предложила искать закон энергии с определяемыми коэффициентами.
-Для \(\epsilon=\pm1\) её кубический закон имеет вид
-\[
+The model requested an energy law with unknown coefficients. For $\epsilon=\pm1$ the resulting law was
+
+$$
 (y')^2=c_0+c_1 y+\frac{y^2}{5k^2}
 +\epsilon\frac{\sqrt{10}}{15k^2}y^3,\qquad
 \omega=\epsilon\frac{3\sqrt{10}}{10}c_1 k^3-\frac{4k}{25}.
-\]
-Подстановка \(y=\epsilon(6\sqrt{10}k^2 W-1/\sqrt{10})\) при
-\((W')^2=4W^3-g_2W-g_3\) даёт тот же закон и
-\(\omega=-18g_2 k^5-k/10\). При \(k>0\) отображение инвариантов
-в \((c_0,c_1)\) обратимо. При положительном дискриминанте нужно учитывать
-и ограниченную ветвь Якоби. При нулевом дискриминанте применяются отдельные
-вырожденные формулы. Агентская запись требует строго положительного
-подкоренного выражения в начальной точке. Совпадение закона на регулярных
-участках не означает совпадения всех глобальных областей. Эти четыре записи
-не дают основания заявлять новое независимое семейство.
+$$
 
-### Итог девяти независимых запусков
+Substituting $y=\epsilon(6\sqrt{10}k^2W-1/\sqrt{10})$ with $(W')^2=4W^3-g_2W-g_3$ gives the same law and $\omega=-18g_2k^5-k/10$. For $k>0$ the invariant map to $(c_0,c_1)$ is invertible. Compare the bounded Jacobi branch at positive discriminant and the degenerate formulas at zero discriminant separately. The energy representation requires a strictly positive initial radicand. Agreement on regular intervals does not establish identical global domains.
 
-| Задача | Режим | Попытки | Записи | Группы | Поиск, с | Токены | Источник контрольного решения |
-|---|---|---:|---:|---:|---:|---:|---|
-| A | heuristic | 47 | 8 | 8 | 122,97 | 0 | эвристика |
-| A | extended_heuristic | 13 | 0 | 0 | 74,76 | 0 | не найдено |
-| A | discovery | 48 | 4 | 4 | 178,74 | 80 566 | модель |
-| B | heuristic | 25 | 14 | 14 | 64,65 | 0 | эвристика |
-| B | extended_heuristic | 22 | 6 | 6 | 67,96 | 0 | эвристика |
-| B | discovery | 6 | 8 | 4 | 114,62 | 105 919 | не найдено |
-| C | heuristic | 13 | 20 | 14 | 70,02 | 0 | эвристика |
-| C | extended_heuristic | 13 | 4 | 2 | 65,02 | 0 | не найдено |
-| C | discovery | 19 | 28 | 20 | 119,82 | 100 382 | эвристика |
+**Reference recovery.** The ordinary heuristic recovered 3/3 targets, discovery 2/3 and the extended control 1/3. Only in A did a model proposal directly recover the target. One run per cell cannot establish a stable ranking.
 
-Все три агентских запуска прошли через API без резервной подмены. Все девять
-запусков исчерпали бюджет CAS. Ни один результат не свидетельствует о полном
-переборе. У каждой принятой записи проверены сохранённый статус и нулевая
-символьная невязка. Показатель воспроизведения относится только к трём
-заданным контрольным решениям. Счётчики групп не доказывают различие решений.
+## 29 December — Nested expression proposals
 
-На A время до первого подтверждённого профиля составило 44,60 с у гибрида
-и 94,11 с у эвристики. Сумма времени математических попыток до этой точки
-составила соответственно 5,55 и 45,58 с. Эвристика позже дошла до общего
-линейного анзаца и тоже нашла нужный уровень энергии. Расширенный контроль
-израсходовал бюджет на более дорогие преобразования.
+Source fingerprint `eec85f165c7c494e223d11cf14b91c0e6fdf574ee688d5c91b8d371a52bf80ce`. Each blind run allocated 60 seconds CAS to the heuristic, 120 seconds CAS overall, 20 seconds per call and up to ten model turns. All three received model responses without fallback. The reason `heuristic_cas_time` refers to the first stage.
 
-По одному запуску на ячейку нельзя оценить устойчивость преимущества.
-На этих задачах стандартная эвристика воспроизвела 3 из 3 контрольных
-решений, гибрид 2 из 3, расширенный контроль 1 из 3. Только в A модель
-сама предложила гипотезу, давшую контрольное решение. Уникальной находки
-сверх обычной эвристики не установлено. Следующий проверяемый вариант —
-параллельное предложение разреженных базисов без остановки основного
-плана. В качестве контроля потребуется такой же план с автоматическим
-удалением отдельных базисных членов без модели.
-
-## 29 декабря 2026 года. Самостоятельный выбор вложенных выражений
-
-Цель серии — проверить использование `expression` и дополнительный результат
-после эвристики. Сравнение внутри одного запуска не измеряет преимущество
-перед более долгим чисто эвристическим поиском. Протокол предусматривал
-один свежий запуск на задачу, без снимков, источников, меток и ручного выбора
-гипотез. Три задачи выполнялись параллельно. На каждую отведено 60 с CAS
-эвристике, 120 с CAS суммарно, 20 с на вызов и до 10 ходов модели.
-Рабочий отпечаток `eec85f165c7c494e223d11cf14b91c0e6fdf574ee688d5c91b8d371a52bf80ce`.
-DeepSeek через Polza, модель `deepseek/deepseek-v4.1-flash`. Все запуски
-получили ответы модели без резервного переключения. У всех причина
-`heuristic_cas_time` относится к лимиту первого этапа.
-
-| Задача | До → после | Ходы | Выполнено предложений | Из них expression | CAS агента, с | API, с | Токены |
+| Problem | Profiles before → after | Turns | Executed proposals | With expression | Agent CAS (s) | API (s) | Tokens |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Переменная инерция | 8 → 10 | 10 | 8 | 3 | 40,72 | 50,08 | 118 058 |
-| Фронт | 14 → 14 | 6 | 2 | 0 | 20,44 | 30,01 | 63 606 |
-| Кавахара | 20 → 20 | 10 | 7 | 1 | 38,13 | 50,31 | 128 052 |
+| Variable inertia | 8 → 10 | 10 | 8 | 3 | 40.72 | 50.08 | 118 058 |
+| Front | 14 → 14 | 6 | 2 | 0 | 20.44 | 30.01 | 63 606 |
+| Kawahara | 20 → 20 | 10 | 7 | 1 | 38.13 | 50.31 | 128 052 |
 
-В каждом архиве проверены граница этапов, сохранение исходных идентификаторов
-и происхождения решений, статус verified и нулевая невязка. Все три контрольные
-формулы уже воспроизвела эвристика. Агенту не предписывали использовать новое
-поле. В общей инструкции приведён пример \(Q'/(Q+b_0)\), поэтому выбор
-инструмента подтверждён, а независимое изобретение этой формы не установлено.
+The heuristic already recovered all three targets. The original audit checked retained IDs, provenance, verification statuses and zero residuals across the stage boundary. The model guide contained $Q'/(Q+b_0)$ as an example. Using the field demonstrates tool use, not independent invention of that expression.
 
-* При переменной инерции выражение из примера проверено с Риккати и квартикой.
-  Оба испытания получили статус inconsistent. Дробь \(A Q/(Q+B)\) с Риккати
-  осталась unresolved. Отдельно можно исключить её на непостоянной ветви.
-  При \(AB\ne0\) скорость профиля — квадратный многочлен по y или многочлен
-  меньшей степени. Из первого интеграла следует, что квадрат скорости должен
-  равняться \((C-y^2+2y^6)/(1+y^2)\). Делимость требует \(C=1\), но полученная
-  квартика не имеет кратных корней и не является квадратом. При \(AB=0\)
-  получаем константу или неопределённое выражение. Статус архивного прогона
-  оставлен без изменений.
-* Две записи через `energy` имеют ограничение \(c_0=1\). Для обеих ориентаций
-  совпадают закон \((y')^2=1-2y^2+2y^4\), начальные значения и допустимые
-  области с решением базового этапа при выборе его масштаба \(a_1=1\).
-* Для фронта после двух некорректных предложений модель остановлена правилом
-  повторного отклонения. Для невалидных аргументов архив содержит только статус,
-  поэтому подсчёт выражений относится к валидированным вызовам.
-* Для Кавахары модель выбрала \(a_0(Q'/(Q+b_0))^2+a_1\) со свободными
-  коэффициентами Риккати. Система осталась нерешённой. Два отдельных повтора
-  вне серии с лимитом вызова 120 с, прямым и обратным порядком исключения,
-  прерваны лимитом алгебраической операции (15 с). Это не доказательство
-  отсутствия решений. При \(R=Q+b_0\) закон Риккати остаётся в том же классе
-  и выражение превращается в \(a_0(R'/R)^2+a_1\) на \(R\ne0\).
-  Для переноса решений дополнительно нужно сопоставить ограничения и ветви.
+- **Variable inertia.** Two trials with the example expression were inconsistent. A Riccati fraction $AQ/(Q+B)$ remained unresolved in the run. Separately, for $AB\ne0$ the velocity must be polynomial of degree at most two in $y$. Divisibility of $(C-y^2+2y^6)/(1+y^2)$ requires $C=1$, but the resulting quartic has no repeated roots and cannot be a polynomial square. For $AB=0$ the profile is constant or undefined. The two extra energy records at $c_0=1$ match the original level at $a_1=1$ for both orientations.
+- **Front.** Two invalid proposals triggered the repeated-rejection rule. Only validated calls could be counted as expression trials.
+- **Kawahara.** The trial $a_0(Q'/(Q+b_0))^2+a_1$ with free Riccati coefficients remained unresolved. Two separate 120-second replays in opposite elimination orders hit the historical 15-second algebraic operation ceiling. The shift $R=Q+b_0$ preserves the Riccati class and gives $a_0(R'/R)^2+a_1$ on $R\ne0$. Comparing branches still requires matching restrictions.
 
-Итого 26 ходов, 17 математических попыток, 4 вызова с деревом, 309 716 токенов.
-Прироста математически различных решений в серии не установлено.
-Практический приоритет — проверять эквивалентность замен и давать модели
-точную причину отклонения с указанием поля вместо общего invalid_proposal.
+Across 26 turns the worker attempted 17 proposals, including four expression trees, for 309,716 tokens. No additional mathematically distinct solution was established. This within-run comparison does not measure the effect of giving the same extra time to the heuristic.
 
-### Воспроизведение
+### Reproduce the design
 
 ```sh
 d=.data/experiments/trees-$(date +%Y%m%d-%H%M%S)
@@ -359,8 +243,6 @@ wait
 .venv/bin/python tests/evaluate_challenges.py "$d"
 ```
 
-Команда оценки для сохранённой серии без обращения к API
+## What to test next
 
-```sh
-.venv/bin/python tests/evaluate_challenges.py .data/experiments/trees-1229
-```
+Preserve the heuristic checkpoint. Give each continuation the same remaining problem, assumptions, time and information. Compare a longer heuristic search with sparse deterministic bases, random interventions and model feedback. Repeat each configuration on independent holdouts at least five times. Compare both equal CAS and equal total time, keep fallback runs separate and publish the spread. Count verified reference recovery and proven additional families before drawing conclusions from record counts.

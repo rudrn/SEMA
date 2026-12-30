@@ -1,61 +1,68 @@
-# Дорожная карта
+# SEMA roadmap
 
-Каждый этап должен завершаться тестируемым вертикальным срезом. Не перескакивать к LLM, пока базовый метод не работает.
+Each milestone should yield a testable path from input to verified output. Establish the deterministic method before evaluating model decisions. A checked item records implemented scope. Open items describe remaining research or engineering work.
 
-## M0 — Каркас
-- [x] uv и исходники пакета непосредственно в `src/`, pyproject, зависимости, Ruff, pytest, конфигурация, README, .gitignore, .env.example.
-- [x] Доменные DTO, ограниченный parser и unit-тесты, расширяемый registry вспомогательных уравнений.
+## M0 — Project foundations
 
-Готово: uv sync и тесты проходят, валидные выражения разбираются, неподдерживаемые выражения отвергаются.
+- [x] Package the code directly under `src/` with uv, dependency locks, configuration, Ruff, pytest and setup instructions.
+- [x] Validate domain inputs with a restricted parser and unit tests. Provide an extensible registry of auxiliary equations.
 
-## M1 — Детерминированный SEM
-- [x] ODE, редукция PDE, несколько балансов, логистический registry.
-- [x] Построение анзаца, произвольный поддерживаемый порядок производной, коэффициентная система.
-- [x] Решение системы, ветви/условия, восстановление формулы, символьная верификация.
-- [x] Отчёт JSON/Markdown и CLI bin/run_agent.py --mode deterministic.
+Acceptance check: valid inputs parse, unsupported syntax fails safely, and the locked environment runs the tests.
 
-Готово: воспроизводится Fisher, найденная непостоянная ветвь проверяется; ложный кандидат отвергается; неполный поиск честно маркируется.
+## M1 — Deterministic search
 
-## M2 — Harness
-- [x] LLM protocol, fake provider, DeepSeek adapter, tool schemas и dispatcher.
-- [x] ResearchState, гипотезы, дедупликация, бюджеты, события, ограниченный context.
-- [x] Стратегия deterministic и agent, finish condition, типизированные ошибки.
-- [x] Изолированное выполнение тяжёлой математики, timeout/cancellation.
+- [x] Support ODEs, traveling-wave reduction of PDEs, multiple balances and the logistic equation.
+- [x] Construct an ansatz, derive the required derivatives and extract coefficient equations.
+- [x] Solve branches with conditions, reconstruct formulas and verify symbolically.
+- [x] Provide Markdown and JSON through `bin/run_agent.py --mode deterministic`.
 
-Готово: fake LLM исследует минимум две гипотезы, не дублирует вычисления, проверенный результат не зависит от финального текста модели. Тесты на ошибку JSON/tool, timeout, отмену и исчерпание бюджета.
+Acceptance check: recover a verified nonconstant Fisher profile, reject a false candidate and expose incomplete coverage.
 
-## M3 — FastAPI
-- [x] SQLite repository, миграции, RunManager и жизненный цикл приложения.
-- [x] HTTP endpoints, SSE replay, общий use case с CLI, отмена и обработка аварийного завершения.
-- [x] Dockerfile, инструкции запуска и тестовый HTTP сценарий.
+## M2 — Agent harness
 
-Готово: POST возвращает 202 без ожидания вычислений; GET показывает итог и верифицированные решения; SSE воспроизводит события; отмена прекращает работу; сервис отвечает на health во время вычисления. Тесты не требуют внешнего ключа.
+- [x] Implement the provider protocol, fake provider, DeepSeek adapter, tool schemas and dispatcher.
+- [x] Track hypotheses, duplicates, budgets, events and bounded context in research state.
+- [x] Provide deterministic and agent strategies, stopping rules and typed failures.
+- [x] Isolate heavy computation and support timeout and cancellation.
 
-## M4 — Общий метод 2005
-- [x] Вложенные рациональные выражения профиля через `solve_with_ansatz`, проверка делителей и производных, сохранение конструкции в гипотезе.
-- [x] Риккати, Якоби и Вейерштрасс в общем каталоге CLI, HTTP и агента.
-- [x] Полюсно-взвешенные многочлены по Q и Q', базисы Лорана и логарифмической производной, смешанный анзац и проверка области.
-- [x] Вырожденные формы стандартных законов и компоненты явно квадратного квартика. Дедупликация совпадений формул и полупериодических сдвигов Якоби.
-- [ ] Расширить символьное выделение вырожденных компонент произвольных квартиков и дедупликацию аналитических семейств.
+Acceptance check: a scripted provider explores multiple hypotheses without redoing identical work. Malformed tool calls and budget exhaustion leave interpretable evidence. Final prose cannot change verification.
 
-## M5 — Исследование 2022
-- [ ] Поддержка допустимых преобразований переменных.
-- [x] Локальная положительная степенная подстановка порядка 2–4 с проверкой в исходных координатах.
-- [x] Общие кубический и четвертичный законы с локальными неявными реализациями.
-- [x] Локальная обратная квадратура для полиномиального закона энергии до восьмой степени на участке положительной скорости в квадрате.
-- [x] Степенные преобразования профиля и рациональные анзацы с нормированным знаменателем до третьей степени.
-- [ ] Замена независимой переменной с обращением квадратуры.
-- [ ] Дополнительные шаблоны солитонных решений и строгая проверка.
+## M3 — HTTP service
 
-## M6 — Научный эксперимент
-- [x] Изолированные регрессии для выбранных решений из статей 2005 (§4 и §6), 2012 и 2022 годов.
-- [ ] Версионированный dataset из публикаций с источниками, входными условиями и известными решениями.
-- [x] bin/run_benchmark.py: последовательный, эвристический и агентский поиск в общем каталоге с сопоставимым бюджетом.
-- [ ] Метрики: доля задач с verified непостоянным решением, число уникальных проверенных решений, wall time, гипотезы, token usage, стоимость (по фактическому тарифу), таймауты.
-- [x] Независимые повторы агента с фиксированным входом и лимитами, технические traces по UUID.
-- [x] Парное продолжение из общего снимка, случайный контроль, разделение источников выбора и новых проверенных семейств.
-- [ ] Сравнение однократного предложения модели с эвристикой и случайным выбором на контрольных задачах при доступном API.
-- [ ] Статистическая оценка разброса на расширенных наборах и независимых контрольных задачах.
-- [x] Научный отчёт в Typst и PDF с формулами, доказательствами и описанием охвата поиска.
+- [x] Manage SQLite schema versions, persistence and run lifecycle.
+- [x] Share the CLI use case with HTTP, replay events, cancel runs and recover from interruption.
+- [x] Provide a Docker image, startup instructions and HTTP integration tests.
 
-Потенциальная научная новизна: эффективность адаптивного выбора вспомогательных уравнений, анзацев и преобразований под фиксированным бюджетом относительно детерминированных baseline. Новизна требует экспериментального подтверждения и обзора литературы.
+Acceptance check: submission returns HTTP 202 promptly, health checks remain responsive, and saved results and events can be retrieved without an external provider.
+
+## M4 — Generalized method from 2005
+
+- [x] Accept nested rational expressions, record their construction and verify derivatives and divisors.
+- [x] Expose Riccati, Jacobi and Weierstrass laws through the shared catalog.
+- [x] Support weighted powers of $Q$ and $Q'$, Laurent, logarithmic and mixed bases with domain checks.
+- [x] Handle standard degeneracies and explicit square quartics. Identify coincident formulas and supported Jacobi half-period shifts.
+- [ ] Extend symbolic decomposition of arbitrary degenerate quartics and prove more equivalences between analytic families.
+
+## M5 — Transformations motivated by the 2022 method
+
+- [ ] Generalize the framework for admissible changes of variables.
+- [x] Support local positive root substitutions of orders 2–4 and verify the restored equation.
+- [x] Support general cubic and quartic laws with implicit local realizations.
+- [x] Invert polynomial energy quadratures locally through degree eight where the squared velocity is positive.
+- [x] Support profile powers and normalized rational denominators through degree three.
+- [ ] Implement changes of the independent variable with inversion of the resulting quadrature.
+- [ ] Add further soliton constructions with rigorous verification.
+
+## M6 — Experimental validation
+
+- [x] Isolate selected publication regressions from 2005 (§4 and §6), 2012 and 2022.
+- [ ] Version a publication dataset with sources, assumptions and independently checked answers.
+- [x] Compare sequential, heuristic and agent searches on a common catalog with comparable budgets.
+- [ ] Complete the metrics suite, including verified nonconstant success rate, distinct solutions, elapsed time, hypotheses, usage, actual provider pricing and timeouts.
+- [x] Support independent agent repeats with fixed inputs and limits, and technical evidence by UUID.
+- [x] Support paired continuations, random controls and attribution of newly verified families.
+- [ ] Complete the one-intervention comparison against heuristic and random choices on control problems with a live provider.
+- [ ] Estimate variability across larger samples and independent holdouts.
+- [x] Produce scientific Typst and PDF reports with formulas, evidence and coverage.
+
+The research question is whether adaptive choices of auxiliary equations, ansatzes and transformations improve verified mathematical coverage at a fixed cost. Read the [pilot results](AGENT_EVALUATION.md) before proposing a new comparison.

@@ -1,291 +1,139 @@
-# SEMA — архитектура
+# How SEMA runs a search
 
-## Цель и границы
-Исследователь передаёт ODE или поддерживаемое эволюционное PDE с параметрами. Сервис ищет частные точные решения, возвращает доказанные результаты и воспроизводимый отчёт. MVP ограничен скалярными автономными полиномиальными ODE и PDE с одной пространственной переменной, допускающими аффинную редукцию бегущей волны. Если фаза в постановке опущена, агент может выбрать соответствующую гипотезу, а детерминированная стратегия рассматривает её для непостоянного поиска. Не обещать решение произвольного уравнения.
+SEMA is a modular Python application. A CLI command and an HTTP submission enter the same run manager. A strategy chooses hypotheses, a supervised worker performs exact symbolic computation, and a report builder turns recorded evidence into a document.
 
-## Структура
-```text
-sema/
-  AGENTS.md
-  README.md
-  pyproject.toml
-  uv.lock
-  .env.example
-  .gitignore
-  Dockerfile
-  bin/
-    run_agent.py
-    run_benchmark.py
-  src/
-    __init__.py
-    benchmark.py
-    bootstrap.py
-    cli.py
-    config.py
-    templating.py
-    agent/
-      context.py
-      extension.py
-      families.py
-      harness.py
-      report_writer.py
-      state.py
-      strategy.py
-    api/
-      app.py
-    application/
-      __init__.py
-      contracts.py
-      ports.py
-      process.py
-      protocol.py
-      report.py
-      research.py
-      run_manager.py
-      trial.py
-      worker.py
-    llm/
-      base.py
-      deepseek.py
-      fake.py
-    mathematics/
-      __init__.py
-      algebraic_solver.py
-      balance.py
-      conditions.py
-      equation.py
-      exposition.py
-      parser.py
-      profile_expression.py
-      profiling.py
-      reduction.py
-      search.py
-      solution_identity.py
-      verification.py
-      simplest_equations/
-        __init__.py
-        base.py
-        elliptic.py
-        logistic.py
-        riccati.py
-        root.py
-    reporting/
-      files.py
-      pdf.py
-      provenance.py
-      renderer.py
-    storage/
-      database.py
-      models.py
-      repository.py
-    tools/
-      catalog.py
-      executor.py
-      hypothesis_identity.py
-      planning.py
-      registry.py
-    utils/
-      serialization.py
-  templates/
-    agent/
-      researcher.md.j2
-    report/
-      report.md.j2
-      page.typ
-  benchmarks/
-    *.json
-  tests/
-    unit/
-    integration/
-  docs/
-```
-Каталог гипотез строит `tools/catalog.py`. Экземпляр `HypothesisPlan` принадлежит одному исследованию и пересоздаётся после анализа уравнения, включая выбор фазы. Каталог хранит связи эквивалентных гипотез и описание преобразований параметров. Функция `pending_hypotheses` определяет оставшиеся гипотезы для планировщика и для отчёта. Ранжирование остаётся в `tools/planning.py`, проверка вызовов и исполнение в `tools/executor.py`.
+## Where to make a change
 
-`application/run_manager.py` управляет жизненным циклом исследования и согласует чтение событий с публикацией. Функция `application/report.py::build_report` получает снимок исследования и его события, группирует семейства и вычисляет покрытие и метрики. Она работает без доступа к SQL и LLM. Менеджер вызывает её в отдельном потоке, чтобы обработка больших документов не блокировала цикл событий.
-
-Скрипты в `bin/` служат точками входа. Команда `sema` и `bin/run_agent.py` вызывают `sema.cli.main`. Сравнение стратегий запускается через `sema.benchmark.main`. Оба интерфейса читают JSON размером до 64 КиБ и проверяют итоговый запрос после применения опций запуска. Для серии проверка всех входных задач предшествует первому обращению к провайдеру.
-
-Новые базы SQLite используют `auto_vacuum=FULL`, чтобы после очистки завершённых исследований свободные страницы возвращались файловой системе. Существующие базы сохраняют прежний режим. Для больших отчётов на каждую стадию экспорта (Pandoc и Typst) предусмотрено до 240 секунд.
-
-В checkout код пакета лежит непосредственно в `src/`. Setuptools публикует его как `sema`, поэтому импорты и точки входа используют имена `sema.*`. После обновления checkout переустановите editable-пакет командой `uv sync --reinstall-package sema`.
-
-## Границы модулей
-- mathematics: чистые функции и типы, SymPy; без сети и БД.
-- tools: адаптеры математического ядра с валидируемыми аргументами; стабильные идентификаторы результатов.
-- llm: единый протокол chat(messages, tools), StructuredResponse, ToolCall; fake и DeepSeek реализация.
-- agent: исследование, стратегии, бюджет, события; не вызывает HTTP-эндпоинты и не содержит ORM.
-- application: оркестрация жизненного цикла запусков, отмена, сохранение, общий use case CLI/API.
-- storage: реализация repository ports, транзакции SQLite, схемы и миграции.
-- reporting: детерминированная генерация из фактических результатов через шаблоны Jinja. Математическое доказательство берётся из результатов символьной проверки.
-- api: HTTP DTO, маршруты, dependency injection, SSE.
-
-## Контракты домена
-EquationSpec: expression (ограниченная грамматика), kind (ode/pde), dependent, independent, parameters, assumptions, optional traveling_wave.
-ResearchRequest: equation, mode (deterministic/baseline/heuristic/agent/random_extension/llm_extension/discovery), search_budget, optional target solution types.
-Hypothesis: id, parent_id, auxiliary_equation_id, ansatz spec, transformation history, parameter assumptions, status.
-CandidateSolution: expression/implicit representation, parameter relations, domain restrictions, auxiliary relation, provenance.
-VerificationResult: status, residual, assumptions, proof method, reason.
-RunState: run_id, status, input, budgets, hypotheses, solutions, timestamps, last_event_sequence.
-ResearchEvent: run_id, sequence, time, kind, payload; append-only.
-Все DTO версионируются. Не сериализовать произвольные объекты SymPy через pickle; хранить AST с ограниченным декодером, также LaTeX/строку для отображения.
-
-## Выполнение
-POST создаёт запись в БД и возвращает 202 + UUID. RunManager принимает задачу в ограниченную очередь; worker выполняет асинхронный orchestration, а CPU-bound операции запускает в отдельном дочернем процессе. MVP: один Uvicorn worker, один scheduler, ограниченное число одновременных запусков. На старте pending можно подхватить; running после аварии перевести в interrupted. Явное resume создаёт новый UUID из сохранённого снимка состояния. На завершении сохранять доступные результаты. Отмена должна прекращать активный вычислительный процесс и не допускать записи нового результата после перехода в cancelled. Таймаут процесса должен реально завершать процесс, затем join/cleanup.
-
-Состояния: pending → running → completed/failed/cancelled/budget_exhausted/interrupted. Отмена pending разрешена. completed может иметь ноль решений. Переходы атомарны, терминальные состояния неизменяемы. Настройки ограничивают размер очереди, число активных запусков и время одной математической операции. Детерминированный режим также применяет общие лимиты запуска. Агентский режим проходит заявленный диапазон весов и разрешённый каталог гипотез.
-
-## Инструменты
-Модель получает `select_traveling_wave`, `analyze_equation`, `find_dominant_balance`, `list_simplest_equations`, `solve_with_ansatz`, `verify_solution`, `list_hypotheses`, `compare_solutions`, `propose_transformation` и `finish_research`. Режимы `inspect` и `coefficients` используют тот же путь подготовки, что и `solve`. Для поиска можно задать режим коэффициентов, выразить базис целыми степенями, выбрать степенную подстановку, запросить проверяемый первый интеграл либо поменять порядок исключения. В `list_hypotheses` доступны ожидающие гипотезы и страницы нерешённых систем по ID. Сравнение решений проверяет совпадение областей и применяет символьное тождество в дочернем процессе. Аргументы проходят Pydantic и ограниченный математический парсер.
-
-## Agent loop
-1. Загружает исходное уравнение, баланс, доступные стратегии и системный промпт из шаблона Jinja.
-2. Запрашивает модель с JSON schemas инструментов, компактным состоянием и прогрессом перебора.
-3. Исполняет разрешённые tool calls; сохраняет события и результаты; возвращает ответы модели в правильном протоколе.
-4. Модель выбирает следующие гипотезы. Детерминированный план хранит веса, настройки законов, группы и статусы по ключам. При включённом расширении харнесс пересчитывает приоритет по балансу, размеру системы и найденным профилям, сохраняя очередь непроверенных групп. Состояние покрытия включает запланированные, запущенные и доведённые до коэффициентной системы гипотезы. Допустимые преобразования добавляются по результатам анализа. При явно ограниченном каталоге сохраняется узкая стратегия запроса. Отмена прерывает запуск.
-5. При `editorial_review: true` по завершении агентского поиска DeepSeek получает полный Markdown. Состояние сохраняет отдельный технический комментарий, статус и расход токенов. Научный отчёт формируется из структурированных записей символьного расчёта.
-Контекст ограничивается размером; большие результаты передаются по ID и краткому резюме. Сохранять структурированные действия, настройки, версию модели, время и token usage; не требовать хранения скрытых рассуждений модели.
-
-Эвристическое покрытие сначала выдаёт по одному подходящему по балансу анзацу разным вспомогательным законам. Последующие попытки учитывают размер системы и уже исследованные семейства анзацев. В расширенном режиме `agent` модель управляет поиском до передачи очереди или исчерпания общего бюджета. Фиксированного разделения времени между агентом и эвристикой нет. Инструмент `search_batch` запускает выбранную моделью часть очереди через тот же ранжировщик `tools/planning.py`, что и обычный поиск. Вложенные проверки учитываются по отдельности. Модель получает итог серии и может вернуться к прямым вызовам, исследовать остаточные системы или изменить область следующей серии.
-
-## Контролируемое продолжение
-
-`agent/extension.py` готовит общее меню, выбирает одно действие и передаёт его в существующий валидируемый диспетчер. Закрытый протокол принимает только индекс, открытый дополнительно принимает `SolveArgs`. Если открытый ответ не проходит проверку формата, до вычислений разрешён один повторный выбор из закрытого меню в рамках бюджета. Событие `extension_retry` отделяет его от первоначального решения. При окончательной ошибке или отказе вызывается обычный планировщик. Начальные гипотезы и автоматическое продолжение получают метку `heuristic`. Многошаговый режим `agent` самостоятельно задаёт порядок прямых и делегированных действий.
-
-`bin/run_benchmark.py --paired` использует существующий аргумент `checkpoint` метода `RunManager.submit`. У каждого продолжения свой UUID и независимый бюджет. Контрольные точки передаются через штатную сериализацию SQL. Метрики с префиксом `new_` и время измеряются для нового сегмента. Итоговый научный отчёт сохраняет решения из обоих сегментов.
-
-## API v1
-| Метод | Путь | Контракт |
+| Concern | Start here | Responsibility |
 |---|---|---|
-| POST | /v1/runs | ResearchRequest → 202, run_id/status |
-| POST | /v1/runs/{id}/resume | продолжение с новым UUID из терминального снимка |
-| GET | /v1/runs/{id} | состояние, прогресс, счетчики |
-| GET | /v1/runs/{id}/events | SSE, sequence ID, replay через Last-Event-ID |
-| GET | /v1/runs/{id}/solutions | только verified; отдельные статусы кандидатов в событиях |
-| GET | /v1/runs/{id}/report | Markdown, JSON, Typst или PDF через query format. 409 до завершения запуска |
-| POST | /v1/runs/{id}/cancel | идемпотентная отмена активного запуска; 409 для остальных завершённых |
-| GET | /health | готовность приложения и БД |
-404 если UUID не существует, 422 если input невалиден. SSE читает persisted events по порядку, heartbeat, прекращается после финального события; отключение клиента не отменяет run.
+| Single request | [cli.py](../src/cli.py), [API](../src/api/app.py) | Validate input, submit work and return representations |
+| Experiment | [benchmark.py](../src/benchmark.py) | Prepare all requests, schedule comparisons and attribute results |
+| Startup | [bootstrap.py](../src/bootstrap.py), [config.py](../src/config.py) | Load settings, acquire the scheduler lease and release resources |
+| Run lifecycle | [run_manager.py](../src/application/run_manager.py), [repository.py](../src/storage/repository.py) | Queue, checkpoint, recover, cancel, resume and publish |
+| Strategy | [research.py](../src/application/research.py), [strategy.py](../src/agent/strategy.py) | Choose the execution path and enforce coverage |
+| Model interaction | [harness.py](../src/agent/harness.py), [extension.py](../src/agent/extension.py) | Send bounded context, validate tool choices and handle provider failures |
+| Search space | [catalog.py](../src/tools/catalog.py), [planning.py](../src/tools/planning.py) | Construct and rank hypotheses while retaining proven aliases |
+| Tool calls | [registry.py](../src/tools/registry.py), [executor.py](../src/tools/executor.py) | Define schemas, check references and budgets, dispatch and record results |
+| Worker boundary | [process.py](../src/application/process.py), [worker.py](../src/application/worker.py) | Exchange structured JSON, enforce deadlines and reap processes |
+| Symbolic method | [mathematics](../src/mathematics/) | Parse, reduce, solve, compare and verify without importing the API, ORM or agent |
+| Scientific report | [report.py](../src/application/report.py), [reporting](../src/reporting/) | Assemble evidence, calculate metrics, render and publish |
+| Model and report wording | [agent templates](../templates/agent/), [report templates](../templates/report/) | Define instructions and deterministic presentation |
 
-Пример тела запроса:
+The checkout maps `src/` directly to the installed package `sema`. Keep `bin/run_agent.py` and `bin/run_benchmark.py` as entry points. After changing package layout or package data, run `uv sync --reinstall-package sema`. Keep mathematical logic out of CLI wrappers and general utilities.
+
+## One request from submission to publication
+
+1. **Validate.** The API and CLI accept a JSON object up to 64 KiB. [Contracts](../src/application/contracts.py) check fields, distinct symbols, phase parameters and compatible budgets. The CLI applies overrides before validating. The benchmark runner checks the inputs before starting a potentially paid series.
+2. **Persist.** `RunManager.submit` assigns effective limits and stores a pending request. It preserves the distinction between an omitted auxiliary coefficient and one explicitly fixed at its default. This determines what the parametric planner may vary.
+3. **Schedule.** One manager owns each SQLite database. Its scheduler claims work up to the configured concurrency. Blocking database work runs outside the event loop. The exclusive SQLite sidecar lease prevents two schedulers from manipulating the same queue.
+4. **Analyze.** `conduct` creates a new `ResearchState` and `ToolExecutor`. A fresh request runs equation analysis. A continuation restores its snapshot and rebuilds the plan if analysis is already available.
+5. **Plan.** Each analysis has its own `HypothesisPlan`. Selecting a symbolic wave changes the effective equation and triggers analysis again. The catalog groups mathematically supported aliases and retains parameter transport. `pending_hypotheses` supplies both the live queue and the report's list of skipped trials.
+6. **Execute.** The strategy requests a tool action. The executor checks it and sends supported mathematical work to the child process. The worker constructs symbolic objects, returns exact results and supplies verification records. The event sink stores snapshots during the run.
+7. **Publish.** The manager reads the saved events and passes them with a snapshot to `build_report` in a separate thread. The function assembles families, coverage and metrics without SQL or provider calls. Rendering, publication and removal of finished SQL records follow the [protocol](PROTOCOL.md#publication-and-recovery).
+
+## Strategy and memory
+
+A new run has no cross-run model memory. It does not retrieve past answers by equation name. The model sees the current problem, the shared [method guide](../templates/agent/simplest_equation_method.md.j2), permitted tools, selected evidence, recent feedback and remaining resources. A repeated request can vary with provider output and deadline timing.
+
+| Execution path | Control flow |
+|---|---|
+| Local search | `deterministic` follows the focused method. `baseline` uses the catalog order. `heuristic` uses mathematical and cost features. |
+| One intervention | `random_extension` and `llm_extension` select a menu item after initial exploration. The open model variant may submit a custom trial. |
+| Early extension | `extended_heuristic` tries additional deterministic constructions. `discovery` invites repeated model proposals before ordinary coverage continues. |
+| Heuristic first | `heuristic_then_agent` records the first stage before inviting extra hypotheses. The two stages share total limits. |
+| Model-directed search | `agent` selects tools, proposes trials and may delegate batches. The harness checks remaining mandatory work. |
+
+Three operations deliberately transfer evidence. A resume restores an eligible earlier snapshot. A paired benchmark forks a shared heuristic prefix into separate runs. The second stage of `heuristic_then_agent` reads evidence from its own first stage. Track `resumed_from` and the stage event before crediting a discovery.
+
+## Tool contract
+
+The [registry](../src/tools/registry.py) is authoritative. The available subset depends on the mode, phase and prior inspections. Discovery receives a narrower interface than the full agent.
+
+| Tool | Purpose |
+|---|---|
+| `analyze_equation`, `find_dominant_balance` | Inspect the residual, candidate orders, amplitudes and reduction evidence |
+| `select_traveling_wave` | Request symbolic phase coefficients when a PDE lacks a phase |
+| `list_simplest_equations` | Inspect laws, configurable coefficients and admissible weights |
+| `list_hypotheses` | Page through the queue, inspect one trial, prioritize a key or retry a saved system |
+| `solve_with_ansatz` | Inspect a construction, extract coefficients or solve and verify |
+| `search_batch` | Delegate up to 16 filtered trials with a stopping rule |
+| `verify_solution` | Read the existing verification for a candidate in this run |
+| `compare_solutions` | Compare candidate profiles, including allowed specializations and limits |
+| `propose_transformation` | Record a proposal. Execution requires a supported trial field. |
+| `finish_research` | Ask the harness to finish subject to coverage checks |
+
+There are three different references. A `trial_key` addresses a planned choice. A hypothesis ID addresses an attempt. A candidate ID addresses a result of that attempt. For verification pass the returned `reference` with `kind: "candidate"` or the legacy `candidate_id`, never both. Matching identifier lengths do not imply matching types.
+
+A batch can filter by auxiliary equations, families, degree and parametric status. `stop_on` accepts `new_profile`, `unresolved` or `count`. A local `cas_seconds` allowance is bounded by the remaining run budget. Inspect the returned evidence before asking for another batch.
+
+## From a proposal to a formula
+
+The agent sends arguments for `solve_with_ansatz`. These are separate from the top-level research request. For example, the following trial asks the worker to solve simultaneously for both Weierstrass invariants.
+
 ```json
 {
-  "equation": {"kind":"ode","expression":"y2 + 5*y1 + 6*y*(1-y)", "dependent":"y","independent":["z"],"parameters":[]},
-  "mode":"deterministic"
-}
-```
-Здесь y1 и y2 обозначают производные по z. См. MATHEMATICS.md. MVP запускается локально на 127.0.0.1; перед сетевым развёртыванием потребуются аутентификация, квоты и изоляция.
-
-## Конфигурация
-DEEPSEEK_API_KEY, DEEPSEEK_BASE_URL (официальный адрес по документации), DEEPSEEK_MODEL=deepseek-flash, DATABASE_URL, DATA_DIR, REPORTS_DIR, MAX_RUN_SECONDS, MAX_TOOL_SECONDS, MAX_AGENT_STEPS, MAX_CONCURRENT_RUNS, MAX_ANSATZ_DEGREE. Ключ используется в agent mode. Шаблон .env.example содержит параметры и пустое поле для ключа.
-
-## Report
-
-RunManager собирает проверенные реализации в семейства по общей коэффициентной ветви. Научные документы строятся из сохранённых результатов детерминированными шаблонами. Typst строится из общего Markdown с оформлением из `templates/report/page.typ`. PDF компилируется из сохранённого Typst. Существующий архивный JSON запуска включает решения, историю запуска и неразрешённые системы. После успешной публикации архивов по UUID и плоских файлов в `REPORTS_DIR` планировщик транзакционно удаляет строки запуска и события из SQLite. При сбое публикации строки остаются для повторной попытки. [Протокол и состав артефактов](PROTOCOL.md).
-
-### Адаптивное расширение
-
-Функция `discover` в `agent/extension.py` использует общую подготовку контекста и учёт ресурсов. Модели доступен только `solve_with_ansatz`. До вычисления планировщик отбрасывает уже известные ключи, в том числе при простой смене порядка исключения. Вес пользовательских членов вычисляется тем же методом, что в математическом ядре. События `discovery_feedback` и `discovery_stopped` содержат обратную связь и причину остановки. Стандартная очередь сохраняется. В архиве гипотезы модели помечены `selector=discovery`, автоматическое продолжение помечено `heuristic`. Расширение ограничено доступными законами, базисами и трансформациями. Из отличия ключей не следует различие множеств решений.
-
-### Граница памяти исследования
-
-Каждый вызов `conduct` создаёт собственные `ResearchState` и `ToolExecutor`.
-История ходов и обратная связь принадлежат конкретному вызову. Провайдер отправляет
-список сообщений текущего запроса без идентификатора прошлой беседы. Приложение
-не ищет результаты по сходству уравнений. Только явный аргумент `checkpoint`
-восстанавливает математическое состояние. Его используют возобновление и парный
-режим эксперимента. Это свойство приложения не определяет срок хранения данных
-внешним провайдером.
-
-После начального эвристического этапа `discovery` предлагает новые гипотезы через
-`solve_with_ansatz`. Контроль `extended_heuristic` формирует детерминированную
-подборку преобразований при таком же лимите предложений. Порядок и состав
-предложений могут отличаться. Оба режима возвращают остаток времени базовому
-планировщику. Источник конкретной гипотезы записан в `selector`.
-
-### От предложения к формуле
-
-В режиме `heuristic_then_agent` приложение сначала вызывает `deterministic`
-с обычным эвристическим планом и фиксирует результаты через
-`heuristic_stage_finished`. Лишь затем `discover` запрашивает гипотезы
-вне плана. Оба этапа используют один `ResearchState`. Повторный кандидат
-с тем же ключом сохраняет первоначальную запись. Базовые доказательства
-доступны также при недоступности модели. Повторный независимый запуск
-может покрыть другие ветви из-за ограничений времени.
-
-Модель получает системную инструкцию, схему `solve_with_ansatz`, уравнение,
-балансы, доступные параметры, план и краткую сводку текущего запуска. В ней
-до восьми последних попыток, до шести профилей и до шести последних ответов
-на предложения. Пример аргументов инструмента для рационального анзаца
-
-```json
-{
-  "auxiliary": "quartic",
-  "degree": 1,
-  "basis": [{"q": 1}],
-  "denominator_degree": 1,
+  "auxiliary": "weierstrass",
+  "degree": 2,
   "coefficients": {
-    "c0": {"mode": "solve"}, "c1": {"mode": "solve"},
-    "c2": {"mode": "solve"}, "c3": {"mode": "solve"},
-    "c4": {"mode": "solve"}
-  }
+    "g2": {"mode": "solve"},
+    "g3": {"mode": "solve"}
+  },
+  "operation": "solve"
 }
 ```
 
-1. `application/trial.py` описывает допустимые поля и размеры. Агентский
-   цикл проверяет совпадение с планом и повторы. `tools/executor.py`
-   проверяет разрешённые законы, коэффициенты и лимиты.
-2. `application/worker.py` создаёт символы для коэффициентов. Режим
-   `solve` добавляет неизвестное в систему, `free` оставляет символ
-   параметром, `fixed` задаёт значение по ограниченной грамматике.
-3. `mathematics/search.py` строит \(y=a_0 Q/(1+b_1Q)\).
-   Для \(P(Q)=\sum_{i=0}^4 c_iQ^i\) действуют правила
-   \(Q'=V,\ V'=P'(Q)/2,\ V^2=P(Q)\). Поэтому
-   \(y'=a_0 V/(1+b_1Q)^2\). Последующие производные строятся рекурсивно.
-   После подстановки и приведения остатка к виду
-   \((A(Q)+VB(Q))/D(Q)\) получаем коэффициентную систему. Знаменатель
-   итогового профиля ограничивает область определения.
-4. Ядро проверяет полученные ветви в исходном уравнении. Модель получает
-   статус, идентификатор попытки и число новых профилей. Кандидаты без
-   доказанного нулевого остатка в набор решений не попадают.
+The [trial model](../src/application/trial.py) validates allowed fields and sizes. The worker maps named parameters to symbols in the appropriate namespace. The mathematical core uses the defining equation to reduce derivatives. Only after substitution, coefficient solving and verification can a candidate enter the result set.
 
-Произвольное текстовое предложение `propose_transformation` в полном режиме
-`agent` только регистрируется. Для вычислений нужна поддерживаемая конструкция
-`solve_with_ansatz`. Сгенерированный моделью код не исполняется.
+- `operation` selects `inspect`, `coefficients` or `solve`. A preview is not a verified result.
+- `basis` accepts up to 16 terms with exponents `q`, `velocity` and `log_derivative`. The empty object represents the constant term. Coefficients of the profile are separate from the law's `coefficients`.
+- `exact_weight: false` permits a lower leading weight. `integrate` requests a supported first integral. `root_degree`, `profile_power` and `denominator_degree` cover the supported transformations.
+- `elimination` accepts `default`, `reverse` and `groebner_first`. Use the unresolved system and prior attempts to decide whether a retry is useful.
 
-### Вложенные выражения профиля
+## Custom profile expressions
 
-В `solve_with_ansatz` поле `expression` заменяет стандартный базис. Вход
-проверяет рекурсивный тип `Expression` в `application/trial.py`. Дерево
-передаётся в контролируемый процесс в виде JSON, не в виде программы.
-`mathematics/profile_expression.py` строит одно выражение SymPy, таблицу
-амплитуд и условия деления. `solve_ansatz` передаёт их обычному решателю.
-Исходное дерево остаётся в `hypothesis.trial.expression` и участвует в ключе
-кэша. Нормальная форма и делители доступны в математической записи.
-Аффинная эквивалентность полиномиальных анзацев Риккати автоматически
-на произвольное дерево не переносится.
-
-Пример аргументов инструмента для \(y=Q'/(Q+b_0)\)
+The `expression` field represents a bounded tree. For example, this trial requests $a_0 Q_z/(Q+b_0)$.
 
 ```json
 {
   "auxiliary": "riccati",
   "degree": 1,
   "expression": {
-    "operation": "divide",
-    "numerator": {"operation": "derivative", "argument": "Q"},
-    "denominator": {"operation": "add", "arguments": ["Q", "b0"]}
+    "operation": "multiply",
+    "arguments": [
+      "a0",
+      {
+        "operation": "divide",
+        "numerator": {"operation": "derivative", "argument": "Q"},
+        "denominator": {"operation": "add", "arguments": ["Q", "b0"]}
+      }
+    ]
   }
 }
 ```
 
-Доступны `add`, `multiply` (2–8 аргументов), `divide`, `power`
-(показатель 1–8) и `derivative` по фазе. Листья — Q, целые от −1000 до
-1000 и неизвестные амплитуды a0…a7, b0…b7. Повтор имени связывает
-коэффициент во всём дереве. Рациональные числа задаются делением.
-Поля `basis`, `root_degree`, `profile_power`, `denominator_degree` оставляют
-по умолчанию. Выбирают семейство `polynomial` и закон из основного каталога.
-Опция `energy` имеет собственную тождественную подстановку.
+Leaves are `Q`, `a0` through `a7`, `b0` through `b7` or integers between −1000 and 1000. Addition and multiplication take 2–8 arguments. Division has a numerator and denominator. Derivatives have one argument. Powers have one argument and a positive integer exponent up to eight. The tree is limited to 48 nodes, depth eight and expansion cost 64.
 
-Пределы — 48 узлов, глубина 8, оценка развёртки 64, до 512 операций
-в промежуточном выражении. Действуют также ограничения размера вызова,
-времени и степени. Произвольные строки, Python и имена функций не принимаются.
+Use a positive degree and the polynomial family. The expression replaces the basis and the root, denominator and profile-power transformations. It cannot be combined with `energy`. The [compiler](../src/mathematics/profile_expression.py) reduces the tree under the selected law and retains divisor restrictions. In the example $Q+b_0\ne0$ must be tracked. No Python source is executed.
+
+## HTTP API
+
+Use one Uvicorn worker per database. Submission returns a UUID before the mathematics completes. All run-specific paths below start with `/v1/runs/{id}`.
+
+| Method and path | Behavior |
+|---|---|
+| `GET /health` | Check scheduler and storage health |
+| `POST /v1/runs` | Validate and enqueue a request, returning HTTP 202 |
+| `GET /v1/runs/{id}` | Read current status and run details |
+| `GET …/solutions` | Read available verified solutions |
+| `GET …/report` | Retrieve Markdown, JSON, Typst or PDF after completion. An active run returns 409. |
+| `GET …/events` | Stream server-sent events. Use `Last-Event-ID` to continue after a sequence number. |
+| `POST …/cancel` | Request cancellation |
+| `POST …/resume` | Start an eligible continuation with a new UUID, returning HTTP 202 |
+
+The [README](../README.md#run-the-http-service) includes a complete example. A scheduler ownership error usually means another CLI or server is using the database. Stop that process cleanly or use a different database. Deleting a live lock can break mutual exclusion.
+
+## Persistence and failure boundaries
+
+SQLite stores requests, limits, snapshots and ordered events. New databases use `auto_vacuum=FULL`. Existing databases retain their layout. The scheduler recovers pending work and marks interrupted execution explicitly. Provider errors, symbolic timeouts and publication failures belong to different layers. Check the event stream and the original evidence before retrying.
+
+Configuration comes from [Settings](../src/config.py) and the environment. Only the provider adapter needs credentials. The mathematical worker communicates through JSON. Keep provider secrets out of payloads, logs and reports. The [test suite](../tests/) uses isolated storage and fake providers.

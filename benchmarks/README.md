@@ -104,7 +104,7 @@ The local run archives and Typst reports are under
 wall deadline recorded `coverage_time_reserved` as the completion reason.
 The harness now labels an interrupted coverage pass as wall-time exhaustion.
 The experiment uses the verified solutions obtained before that deadline.
-The [comparison commands](../README.md#baseline-heuristic-и-agent) describe how
+The [comparison commands](../README.md#compare-strategies) describe how
 to reproduce both resource controls.
 
 ## Publication oracles and strategy regressions

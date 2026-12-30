@@ -1,148 +1,139 @@
-# Математическая спецификация
+# Mathematical specification
 
-## Источники
-1. N. A. Kudryashov, Simplest equation method to look for exact solutions of nonlinear differential equations, Chaos, Solitons & Fractals 24 (2005), 1217–1231. DOI: 10.1016/j.chaos.2004.09.109.
-2. N. A. Kudryashov, One method for finding exact solutions of nonlinear differential equations, CNSNS 17 (2012), 2248–2253. DOI: 10.1016/j.cnsns.2011.10.016.
-3. N. A. Kudryashov, Method for finding optical solitons of generalized nonlinear Schrödinger equations, Optik 261 (2022), 169163. DOI: 10.1016/j.ijleo.2022.169163.
+SEMA searches for exact profiles in selected finite-dimensional spaces. A result consists of a formula or local auxiliary law, compatible parameter relations, a domain and a symbolic identity. A profile alone is insufficient to identify a solution.
 
-### Что передаётся математической модели
+## Sources and scope
 
-[Общая методика](../templates/agent/simplest_equation_method.md.j2) включается в системные сообщения `agent`, `discovery` и `llm_extension` через одну функцию `prompt`. Формулы и границы метода даются в английском изложении. Примеры решений из статей и тестовые эталоны не загружаются. Инструкция описывает метод, а доступные инструменты определяют, какие действия возможны.
+- N. A. Kudryashov (2005), [Simplest equation method to look for exact solutions of nonlinear differential equations](https://doi.org/10.1016/j.chaos.2004.09.109), *Chaos, Solitons & Fractals* 24, 1217–1231. This motivates mixed expansions, elliptic laws and singularity weights.
+- N. A. Kudryashov (2012), [One method for finding exact solutions of nonlinear differential equations](https://doi.org/10.1016/j.cnsns.2011.10.016), *Communications in Nonlinear Science and Numerical Simulation* 17, 2248–2253. The logistic polynomial gives the simplest reproducible path through the solver.
+- N. A. Kudryashov (2022), [Method for finding optical solitons of generalized nonlinear Schrödinger equations](https://doi.org/10.1016/j.ijleo.2022.169163), *Optik* 261, 169163. This motivates auxiliary first-order laws, transformations and domain-aware reconstruction.
 
-| Источник | Математическое содержание | Граница автоматизации |
-|---|---|---|
-| 2005, §2, (2.1)–(2.20), теоремы 2.1–2.3 | Связь операторов, главная часть разложения у подвижного полюса, смешанные анзацы, редукция производных | Реализованы базисы и сбор коэффициентов. Не каждая нормализация и замена фазы распознаётся автоматически. |
-| 2012, §2, (2.1)–(2.10), замечания 2.1–2.4 | Шесть шагов от бегущей волны до проверки. Рекуррентное дифференцирование вместо таблицы производных до шестого порядка | Доступны производные в пределах грамматики. Общая замена зависимой переменной при дробном порядке шире реализованного корневого анзаца. |
-| 2022, §§1–2, (1)–(15) | Вспомогательное уравнение известного решения, зависимость от функции и производной, разбиение первого интеграла на два множителя, параметрическая кривая | Произвольная неявная замена независимой переменной и её символьная проверка не реализованы. |
-| 2022, §§3–8 | Ограничения на константы при обратной замене, законы энергии, совместность фазовой и амплитудной частей, повторное применение найденных законов к уравнениям высшего порядка | Ядро работает с вещественным скалярным профилем. Поддерживаются локальные законы энергии до восьмой степени. Комплексная оптическая редукция не реализована. |
+The [agent guide](../templates/agent/simplest_equation_method.md.j2) summarizes the method. It supplies no benchmark answers. A transformation discussed in a paper is executable only if the [trial schema](../src/application/trial.py) and symbolic worker implement it.
 
-Для уравнения `(dw/dz)^2=P(w) E(w)` из работы 2022 года достаточно на подходящем интервале найти `F_xi^2=E(F)` и `xi_z^2=P(F)`. Тогда цепное правило даёт исходное равенство. Обратная квадратура для z требует выбора знака, проверки интервала и отдельного анализа нулей P. При замене V=y² всегда выполняется `V_z²=4 V y_z²`. Численные множители и совместность параметров нужно выводить заново. Формулы статей сами по себе не считаются свидетельством нулевой невязки.
+## Input language
 
-## Вход и поддерживаемая грамматика
-ODE представляется M(y,y1,...,yn;theta)=0, где yk — производная порядка k. Только явно указанные параметры, целые/точные рациональные числа, + - * / **, скобки; для MVP полиномиальность по jet variables обязательна, деление допускается только на ненулевые константы/параметры с условием. Реализовать ограниченный AST parser с лимитами глубины, степени, количества узлов. Не разрешать произвольные вызовы или атрибуты.
-Для PDE: u, ux, ut, uxx, uxxx и т.д.; редукция z=kx+omega*t, u=y(z), u_x^a_t^b (смешанная производная) → k^a omega^b y^(a+b). При интегрировании по z сохранять константу, условия и историю; MVP может не интегрировать.
+The input expression is an autonomous polynomial residual $F=0$. A jet is a symbol representing the dependent variable or one of its derivatives.
 
-## Алгоритм MVP (статья 2012)
-1. Вычислить возможные балансы y~A*s^(-p), s=z-z0, p>0, A!=0. Для каждого монома определять показатель s и ведущий коэффициент с учётом производных. Найти попарные пересечения показателей; принимать только те p, для которых минимум достигается минимум в двух ненулевых членах; решать ведущую систему. Проверять ветви параметров, не предполагать ненулевой параметр без ограничения.
-2. Для логистической функции Q'=Q²-Q, Q=1/(1+exp(z-z0)), порядок полюса 1, выбрать N=p при положительном целом p. Иначе вернуть unsupported_balance или исследовать ограниченный явно заданный N; не заявлять полноту.
-3. Построить F(Q)=sum(a_j*Q^j, j=0..N), a_N!=0 для точной степени. Постоянные/меньшие степени исследовать отдельно.
-4. D=(Q²-Q)*d/dQ. Рекурсивно вычислить F,D(F),...,D^n(F), подставить в M. Результат привести к полиному по Q. При наличии знаменателей фиксировать условия ненулевости, иначе сообщать unsupported.
-5. Приравнять каждый коэффициент к нулю, получить систему S. Решить символически относительно a_j и только явно разрешённых свободных параметров уравнения/волны. Использовать последовательное исключение, factor, solve/nonlinsolve, Gröbner при необходимости. Сохранять все найденные ветви и ограничения.
-6. Восстановить F(Q(z)), проверить на исходной ODE/PDE; проверять также параметры и обратные преобразования. Тождество по Q при выполнении определяющего соотношения Q' является допустимым символьным доказательством. Неизвестная невязка, неопределённые выражения, невозможность доказать ограничения → inconclusive.
+| Input | Meaning |
+|---|---|
+| `y`, `y1`, `y2` | $y$, $y_z$, $y_{zz}$ for an ODE |
+| `u`, `ut`, `ux`, `uxxt` | $u$, $u_t$, $u_x$, $u_{xxt}$ for a PDE |
+| `2*mu/3` | An exact coefficient using a declared parameter |
+| `k > 0`, `a != 0` | Separate assumptions on parameters |
 
-## Каталог простейших уравнений (M4)
+The derivative suffixes are fixed by the grammar. Declare one coordinate for an ODE or spatial and temporal coordinates in that order for a PDE. Do not insert coordinates explicitly into the residual. Parameter names must not collide with jets. The [parser](../src/mathematics/parser.py) accepts integer literals, parentheses, unary signs and arithmetic operations. Use `**` for powers, explicit multiplication and rational fractions. Function calls, floats, implicit multiplication and denominators containing jets are outside this grammar.
 
-Пусть \(s=\xi-z_0\), где \(z_0\) — свободный вещественный сдвиг. По умолчанию действует логистический поиск. Другие законы включаются через `auxiliary_equations`. Коэффициенты задаются точными скалярами и выражениями из объявленных параметров. Решатель определяет только те символы, которые указаны в `equation.solve_for`.
+A parameter denominator adds a nonzero condition. Scalar fields that allow half-integer powers also impose the corresponding real-domain restrictions. Current bounds include order eight, jet degree eight, 2,048 characters per formula, 128 syntax nodes and nesting depth 20. The request allows up to eight parameters, eight assumptions and four `solve_for` entries. These bounds describe the input language, not a theorem about solvability.
 
-| Семейство | Закон и параметры по умолчанию | Номинальные полюсные веса |
-| --- | --- | --- |
-| `logistic` | \(Q'=Q^2-Q,\ Q=(1+e^s)^{-1}\) | \(w(Q)=1\) |
-| `riccati` | \(Q'=aQ^2+bQ+c,\ (a,b,c)=(-1,0,1)\) | \(w(Q)=1\) |
-| `jacobi` | \(V^2=(1-Q^2)(1-mQ^2),\ V=Q',\ m=1/2\). Вариант `quartic` задаёт \(P=p_0+p_1Q+\cdots+p_4Q^4\) | \(w(Q)=1,\ w(V)=2\) |
-| `weierstrass` | \(V^2=4Q^3-g_2Q-g_3,\ V=Q',\ (g_2,g_3)=(4,0)\) | \(w(Q)=2,\ w(V)=3\) |
+## Reduction and balance
 
-Формальный баланс ищет ненулевую ведущую амплитуду над комплексными числами. Коэффициенты и области конечного профиля по-прежнему проверяются для вещественной постановки. Дробный порядок сопровождается предложением степенной замены, которую требуется отдельно проверить. Семейства `laurent`, `mixed` и `elliptic_derivative` включаются во входном каталоге. Для логистического закона смешанный базис эквивалентен полиномиальному.
+For a phase $z=kx+\omega t-z_0$ and $u(x,t)=y(z)$, the chain rule gives
 
-Параметр `equation.first_integral` позволяет решать пониженное профильное ОДУ, если исходный остаток является точной полной производной полинома по фазе. Константа интегрирования решается вместе с коэффициентами. Конечный профиль проверяется в исходном ПДУ.
+$$
+\partial_x^i\partial_t^j u=k^i\omega^j y^{(i+j)}(z).
+$$
 
-Для квартики \(Q'^2=Q^2-Q^4\) ненулевые гладкие ветви представлены как \(Q=\pm1/\cosh(\xi-z_0)\). После восстановления фазы проверка дополнительно дифференцирует явную формулу в исходных координатах. Исходные реализации сохраняются в материалах гипотезы, а совпадающие формулы с эквивалентными записанными условиями объединяются в списке решений.
+Keep the specified phase sign. The arbitrary translation $z_0$ moves the profile. For $k\ne0$, its propagation speed is $-\omega/k$. Any normalization must preserve the corresponding phase scale and coefficient relations.
 
-### Анзацы и доказательство
+When a first integral can be certified, a trial may use the lower-order equation. Include an integration constant $C_1$ and any relations that determine it. A branch of the integrated equation still has to satisfy the original equation.
 
-1. Для первого порядка \(D=P(Q)\partial_Q\). Для закона \(V^2=P(Q)\) оператор \(D=V\partial_Q+\tfrac12P'(Q)\partial_V\) сохраняет соотношение, поскольку \(D(V^2-P(Q))=0\).
-2. Базис `polynomial` содержит \(Q^j\) и, для эллиптических законов, \(Q^jV\) с весом до \(N\). Хотя бы один коэффициент веса \(N>0\) должен быть ненулевым. На компоненте \(V=S(Q)\) используется полином по \(Q\). \(N\) — порядок формального базиса. Вырожденный профиль может иметь отсутствие полюсов или полюсы меньшего порядка.
-3. Базис `log_derivative` содержит \(1,(Q'/Q),\ldots,(Q'/Q)^N\). Знаменатель очищается на интервалах \(Q\ne0\), даже если итоговый анзац сокращается. Произвольные дроби и смешанные рациональные базисы в этом семействе отсутствуют.
-4. В числителе нормальной формы собираются коэффициенты по \(Q^j V^\epsilon\) при \(\epsilon\in\{0,1\}\). На графе \(V=S(Q)\) остаётся полином по \(Q\). Искомыми служат коэффициенты анзаца и разрешённые параметры.
-5. Исходная невязка восстанавливается в исходных координатах и сводится по закону ветви. Непостоянство проверяется через производную и градиент фазы. Для локальной неявной реализации производная анзаца в начальной точке должна быть ненулевой. Совместность условий подтверждается точным вещественным свидетелем.
+To determine a possible pole order, let $s=z-z_\ast$ and $y\sim A s^{-p}$ with $p>0$ and $A\ne0$. Then
 
-### Вещественные профили и вырождения
+$$
+y^{(j)}\sim(-1)^j A\,p(p+1)\cdots(p+j-1)s^{-p-j}.
+$$
 
-- **Риккати.** Для \(a\ne0\) положить \(\Delta=b^2-4ac,\ B=-b/(2a)\). При \(\Delta>0\) используются \(B-\frac{\sqrt{\Delta}}{2a}\tanh(\sqrt{\Delta}s/2)\) и ветвь с \(\coth\) на \(s\ne0\). При \(\Delta=0\) получается \(B-1/(as)\) на \(s\ne0\). При \(\Delta<0\) получается \(B+\frac{\sqrt{-\Delta}}{2a}\tan(\sqrt{-\Delta}s/2)\) вне нулей косинуса. При \(a=0,b\ne0\) используются \(-c/b\pm e^{bs}\); при \(a=b=0,c\ne0\) — \(cs\).
-- **Якоби.** У \(\operatorname{sn}(s\mid m)\) начальные данные \(Q(0)=0,\ Q'(0)=1\). При \(m>0,\ m\ne1\) есть полюсная ветвь \(1/(\sqrt m\,\operatorname{sn}(s\mid m))\) вне нулей \(\operatorname{sn}\). Обратное преобразование сохраняет квадрат первого порядка. При \(m=0\) получается \(\sin s\). При \(m=1\) используется граф \(V=1-Q^2\) с ветвями \(\tanh s\) и \(\coth s\) (вне \(s=0\)). Для `quartic` выбираются \(q_0,v_0\) с \(P(q_0)>0,\ v_0=\pm\sqrt{P(q_0)}\). Локальная функция решает \(Q''=P'(Q)/2,\ Q(0)=q_0,\ Q'(0)=v_0\). Тогда \(Q'^2-P(Q)\) сохраняется и равен нулю. Если установлено \(P=S^2\), исследуются обе компоненты \(V=\pm S(Q)\).
-- **Вейерштрасс.** При \(\Delta=g_2^3-27g_3^2\ne0\) используется \(\wp(s;g_2,g_3)\) на вещественных интервалах вне полюсов. При \(\Delta>0\) также доступен ограниченный профиль \(e_3+(e_2-e_3)\operatorname{sn}^2(\sqrt{e_1-e_3}s\mid(e_2-e_3)/(e_1-e_3))\), где \(e_1>e_2>e_3\) — корни кубика. При \(g_2=g_3=0\) получается \(s^{-2}\). Для двойного корня \(e=-3g_3/(2g_2)\) кубика \(4(Q-e)^2(Q+2e)\) при \(e>0\) получаются \(e+3e/\sinh^2(\sqrt{3e}s)\) и \(e-3e/\cosh^2(\sqrt{3e}s)\); при \(e<0\) — \(e-3e/\sin^2(\sqrt{-3e}s)\). Нули знаменателей исключаются.
+For a monomial $\prod_j(y^{(j)})^{n_j}$ its pole weight is $\sum_j n_j(p+j)$. Compare the largest weights. A pair of equal subleading weights alone cannot justify a balance. Substitute the leading terms and solve for all admissible amplitudes under the coefficient conditions. If a PDE coefficient vanishes, repeat the reasoning for the reduced structure. Complex leading amplitudes can occur at poles of real-valued profiles.
 
-Дедупликация сравнивает формулы, связи параметров, условия и область определения. Она учитывает явно заданные числовые равенства параметров, некоторые эквивалентные условия ненулевости, рациональное сокращение коротких экспоненциальных форм и полупериодическую симметрию \(\operatorname{sn}\) при сохранении области. Вырождения произвольного символического квартика могут потребовать запуска со специализированными коэффициентами. Для полного установления эквивалентности аналитических семейств требуется отдельное доказательство.
+The pole order $p$, amplitude $A$, highest polynomial power $N$ and search weight `degree` play different roles. For a polynomial in a single auxiliary function of weight $w$, a generic highest term has $p=Nw$. Thus a pole of order two suggests $Q^2$ for Riccati but $Q$ for Weierstrass. A fractional order can motivate a root substitution. Record unsupported orders rather than rounding them.
 
-## Параметрические гипотезы
+## Auxiliary equations
 
-Общие кубический и четвертичный законы используют тот же оператор производной, что и Вейерштрасс и Якоби. Для кубика с ненулевым старшим коэффициентом аффинная замена зависимой переменной приводит закон к форме Вейерштрасса с сохранением масштаба фазы. Для численного квартика с найденным простым вещественным корнем обратная замена сводит его к кубику. Общий случай доступен локально через задачу Коши с точными начальными условиями, включая ситуации, где явная специальная функция не установлена.
+Write $V=Q_z$. Local letters $a,b,c,c_j$ below denote auxiliary coefficients, distinct from PDE parameters and ansatz amplitudes $a_i$. Defaults are starting choices. Singular parameter values can change the true order.
 
-В собственном базисе агента терм задаётся тройкой показателей для \(Q, Q', Q'/Q\). Ядро проверяет допустимый вес и устраняет точные линейные зависимости после редукции по вспомогательному закону. Зависимости, для которых нужен ненулевой символический делитель, сохраняются. Условия ненулевого знаменателя фиксируются на области определения, даже если выражение сократилось.
+| Request name | Defining law or default | Generic weight of $Q$ |
+|---|---|---:|
+| `logistic` | $Q_z=Q^2-Q$ | 1 |
+| `riccati` | $Q_z=aQ^2+bQ+c$, default $1-Q^2$ | 1 |
+| `jacobi` | $V^2=(1-Q^2)(1-mQ^2)$ for sn, default $m=1/2$ | 1 |
+| `weierstrass` | $V^2=4Q^3-g_2Q-g_3$, default $(g_2,g_3)=(4,0)$ | 2 |
+| `cubic` | $V^2=\sum_{j=0}^3 c_jQ^j$, default $4Q^3-4Q$ | 2 |
+| `quartic` | $V^2=\sum_{j=0}^4 c_jQ^j$, default $1-3Q^2/2+Q^4/2$ | 1 |
 
-При \(R=Q^{1/n}>0\) используются \(DR=V/(nR^{n-1})\), \(V=Q'\) и исходное уравнение для \(V\), выраженное через \(R^n\). Формальные веса по \(R\) делятся на \(n\). Решения строятся на интервале, содержащем положительное начальное значение вспомогательной функции. Поддерживается \(n=2,3,4\) и базис из степеней \(R\). Преобразование независимой переменной с восстановлением фазы через квадратуру и комплексная амплитудно-фазовая редукция остаются за пределами реализованного поиска.
+A request can give exact `auxiliary_parameters`. Riccati aliases `r2`, `r1` and `r0` correspond to `a`, `b` and `c`. A trial specifies each configurable coefficient as `fixed` with an exact value, `free` as a symbolic parameter, or `solve` as an elimination unknown. A free parameter may acquire compatibility conditions. The expanded catalog includes joint assignments for unspecified coefficients, including both Weierstrass invariants. Sparse cases supplement the joint system.
 
-Покрытие измеряется по конечному каталогу рассмотренных гипотез. Поиск не устанавливает полноту по всем вспомогательным законам, произвольным преобразованиям или аналитическим семействам. Эталонные формулы для регрессий находятся в тестах.
+### Differentiate within the auxiliary law
 
+For $Q_z=P(Q)$ use $D=P(Q)\partial_Q$. For $V^2=P(Q)$ use
 
-## Канонизация и повторное использование вычислений
+$$
+Q_z=V,\qquad V_z=\tfrac12P'(Q),\qquad
+D=V\partial_Q+\tfrac12P'(Q)\partial_V.
+$$
 
-Для двух вещественных квадратичных законов Риккати с фиксированными точными коэффициентами и полиномиальным анзацем замена \(R=aQ+b/2\), \(a\ne0\), приводит закон к \(R'=R^2-(b^2-4ac)/4\). Аффинная замена сохраняет пространство полиномов и условие точного веса. Масштаб дискриминанта отождествляется только при автоматически выбранной свободной аффинной фазе с обоими решаемыми коэффициентами. Предписанная фаза или ограниченный каталог реализаций могут различать гипотезы. В частности, гладкая логистическая реализация описывает лишь часть вещественных ветвей двукорневого закона Риккати.
+Reduce every $V^2$ to $P(Q)$. These rules describe smooth nonconstant branches, with continuation through regular turning points when justified. Check equilibrium branches separately. For rational expressions, record every required divisor, including those introduced before cancellation.
 
-Точное поле коэффициентов сохраняется при нормализации уравнений, выборе пивотов и повторном использовании полиномов. Подготовленные коэффициентные системы повторно используются для того же анзаца и исходного уравнения. Нерешённые подветви можно снова передать решателю с другим порядком исключения. Ограничение времени сохраняет ветвь нерешённой. Простые ветви обрабатываются перед общим нелинейным решателем. Одномерные подсистемы над рациональными числами решаются через общий делитель и точные вещественные корни, которые подставляются в оставшиеся уравнения. Лексикографический базис применяется к небольшим рациональным системам. Состояние лимитированной ветви включает остаточные уравнения, ограничения и выполненные подстановки. В поддерживающих таймер процесса системах отдельная операция также имеет лимит, а по достижении жёсткого лимита родительский процесс останавливает вычисление. Времена стадий записываются рядом с результатом. Время символьной редукции входит во время построения коэффициентной системы.
+### Realizations and degeneracies
 
-При сокращении знаменателя анзаца исключение нулей вспомогательной функции переносится в техническую историю, если полиномиальный профиль уже проверен на исходном уравнении и его явная реализация регулярна в этих точках. Исключения самой вспомогательной функции и ограничения вещественных неявных ветвей сохраняются. Сравнение семейств допускает точную подстановку параметров и проверку включения условий. Непрерывный предел устанавливается для полиномиальной зависимости от варьируемого параметра при неизменных ограничениях области. Остальные соответствия требуют дополнительного доказательства.
+**Logistic and Riccati.** One logistic realization is $Q(z)=1/(1+e^z)$ with translation absorbed into the phase. For $a\ne0$, put $\Delta=b^2-4ac$ and $B=-b/(2a)$.
 
-Пробная точка для вещественных ограничений может попасть в полюс
-рационального выражения или за пределы области радикала. Проверка
-пропускает такую точку и продолжает искать точный свидетель. Найденная
-точка доказывает совместность условий. Параметры профиля сохраняются
-символическими, если система коэффициентов их не определяет.
+- If $\Delta>0$, set $h=\sqrt{\Delta}/2$. Both $B-(h/a)\tanh(hz)$ and $B-(h/a)\coth(hz)$ solve the law. The second excludes $z=0$.
+- If $\Delta<0$, set $h=\sqrt{-\Delta}/2$. The profile $B+(h/a)\tan(hz)$ requires $\cos(hz)\ne0$.
+- If $\Delta=0$, the nonconstant rational branch is $B-1/(az)$ away from zero.
+- For $a=0$ and $b\ne0$ the law is linear, with $Q=C_1e^{bz}-c/b$. If $a=b=0$, use $Q=cz+C_1$. Check constants separately.
 
-Автоматический план включает общие гипотезы с совместно решаемыми
-и свободными коэффициентами. Явно указанные пользователем коэффициенты
-сохраняются, а значения по умолчанию задают исходный нормализованный закон.
-При ограниченном бюджете планировщик начинает с нормализованного
-полиномиального анзаца, совместимого с балансом, и ограничивает время
-плотных систем остатком бюджета. Нерешённые гипотезы остаются в очереди
-или в сохранённой алгебраической ветви.
+**Jacobi.** The notation $\operatorname{sn}(z\mid m)$ uses parameter $m$, not modulus $\sqrt m$. The sn branch starts at $Q(0)=0,V(0)=1$. For $m>0$ the reciprocal branch $1/(\sqrt m\,\operatorname{sn}(z\mid m))$ excludes zeros of sn. The cn and dn laws are respectively
 
-Для канонического ключа профиля ненулевой полиномиальный множитель вида
-\(f_1\cdots f_n\ne0\) эквивалентен совместной системе \(f_i\ne0\).
-Та же операция применяется к исключённым нулям произведений в координатах.
-Области частично определённых выражений остаются отдельными ограничениями.
-В ключе семейства порядок равенств и ограничений несущественен.
-Исходные доказательства и порядок условий остаются в записи кандидата.
+$$
+V^2=(1-Q^2)(1-m+mQ^2),\qquad
+V^2=(1-Q^2)(Q^2+m-1).
+$$
 
-## Расширение пространства поиска
+At $m=0$ and $m=1$ the standard functions reduce to elementary or constant branches. For example, sn becomes sine or tanh. A constant auxiliary realization cannot establish a nonconstant solution. A custom `jacobi.quartic` supplies five coefficients in ascending order instead of `m` and a named form.
 
-Для суммы базисных функций \(B\) инструмент `solve_with_ansatz` поддерживает
-\(y=(B/(1+\sum_{j=1}^d b_j Q^j))^n\).
-Поле `denominator_degree` задаёт \(0\le d\le3\), а `profile_power` задаёт целое
-\(1\le |n|\le3\). Значения по умолчанию равны 0 и 1. Поле `degree` относится
-к базису числителя до преобразования. Для отрицательных степеней допускается
-лишь полиномиальный базис по Q без производных. Ядро подставляет составной
-профиль сразу в уравнение и сохраняет исключения знаменателя.
-Нормировка свободного члена знаменателя единицей ограничивает класс дробей.
+**Weierstrass.** Use $\wp(z;g_2,g_3)$ away from its poles when $g_2^3-27g_3^2\ne0$. For three distinct real roots $e_1>e_2>e_3$ of the cubic, a bounded branch is
 
-При включённом расширении каталога `auxiliary="energy", degree=1` означает
-тождественную подстановку \(y=Q\). Для \(y''=f(y)\) получаем
-\(H(Q)=C+2\int f(Q)dQ\) с произвольной постоянной. Допускается также исходная
-форма \((y')^2=H(y)\). Автоматическая редукция требует доказанно ненулевого
-постоянного множителя при старшем члене. Альтернатива — явная гипотеза
-\(H=\sum_{i=0}^8 c_iQ^i\) с режимами fixed, free, solve.
-В непустом наборе коэффициентов пропущенные члены равны нулю.
+$$
+Q=e_3+(e_2-e_3)\operatorname{sn}^2\left(\sqrt{e_1-e_3}\,z\mid
+\frac{e_2-e_3}{e_1-e_3}\right).
+$$
 
-На участке \(H>0\) выбираем \(Q=\sinh r\), тогда
-\(r_z^2=H(\sinh r)/\cosh^2 r\). Обращение локальной квадратуры задаёт две
-ориентации. Проверяем \(Q''=H'(Q)/2\) и исходное уравнение.
-Нули H, глобальная периодичность и произвольная факторизация в методе
-2022 года требуют отдельного анализа. Две ориентации могут принадлежать
-одной траектории.
+At a repeated root, work with the factored law. The triple-root case includes $Q=1/z^2$. Double roots can yield hyperbolic or trigonometric branches. Record the corresponding restrictions before comparing realizations.
 
-### Рациональные дифференциальные выражения
+**Other polynomial laws.** A cubic with nonzero leading term admits an affine reduction to Weierstrass form. A perfect-square quartic admits signed first-order components. When no named explicit form is certified, a nonconstant solution may be given locally by
 
-В [дереве профиля](ARCHITECTURE.md#вложенные-выражения-профиля) производная
-действует на всё вложенное выражение. Для квадратичного закона Риккати
-\(Q'=1-Q^2\) дерево \(Q'/(Q+b_0)\) даёт \((1-Q^2)/(Q+b_0)\).
-Условие \(Q+b_0\ne0\) сохраняется и при последующем сокращении.
-При квадратичном по скорости соотношении \(V^2=P(Q)\) вычисления
-возвращаются к форме \((A(Q)+VB(Q))/D(Q)\). Делители, содержащие V после
-приведения, не поддерживаются. Для каждого делителя хотя бы один коэффициент
-его числителя по Q должен оставаться ненулевым. Нули зависящих от координат
-делителей исключаются из области реализации, включая начальную точку
-неявного решения.
+$$
+z=\pm\int_{Q_0}^{Q(z)}\frac{dq}{\sqrt{P(q)}},\qquad P(Q_0)>0.
+$$
 
-Если d — степень приведённого знаменателя по Q, n — максимальный вес
-числителя, w — вес Q, то номинальная оценка равна \(\max(d,n-wd)\).
-Это правило отбора выражений, а не доказательство порядка полюса
-специализированной функции. При `exact_weight=false` допускается меньший вес.
+Choose an interval where the radicand stays positive. The two signs are orientations of the same law. Neither a turning point nor a global continuation follows from local existence.
+
+## Construct an ansatz
+
+The polynomial family uses $y=\sum_{i=0}^N a_iQ^i$. Laurent terms allow negative powers where $Q\ne0$. A logarithmic derivative uses powers of $Q_z/Q$. The mixed Riccati form is
+
+$$
+y=a_0+\sum_{i=1}^{N}a_iQ^i+\sum_{i=1}^{N}b_i(Q_z/Q)^i.
+$$
+
+With elliptic laws include $Q^iV$ in the basis. A power of $V$ costs $w+1$ per factor before reduction. For custom terms the tool uses the three exponents `q`, `velocity` and `log_derivative`. Check behavior at both poles and zeros of $Q$. Remove established linear dependencies after reduction. For example, the logistic identity $Q_z/Q=Q-1$ makes a mixed polynomial expansion redundant on its admissible domain. If several terms share the leading weight, check the combined leading part.
+
+Supported extensions include normalized rational denominators through degree three, profile powers $\pm1,\pm2,\pm3$, and local positive roots $R=Q^{1/n}$ for $2\le n\le4$. On $R>0$ use $R_z=V/(nR^{n-1})$. Recheck denominators and real branches in the original coordinates. The [expression grammar](ARCHITECTURE.md#custom-profile-expressions) permits nested rational constructions.
+
+An expanded trial may also use `energy` with $y=Q$ and $(y_z)^2=H(y)$. The worker can derive a law for supported conservative equations or work with proposed polynomial coefficients through degree eight. For $y_{zz}=f(y)$, multiplying by $2y_z$ gives $H(y)=2\int f(y)\,dy+C_1$. A trial must still pass the original residual test.
+
+## Solve and verify
+
+1. Differentiate the ansatz as required and substitute into the reduced residual. Clear denominators subject to their restrictions.
+2. Collect powers of $Q$, or reduce to $A(Q)+VB(Q)$ and collect both components where independent. Split reducible auxiliary laws before treating components as independent.
+3. Factor equations, branch on zero and nonzero pivots, eliminate linear unknowns, enumerate exact roots and back-substitute. Preserve the correlation of roots with earlier assignments and conditions. General nonlinear elimination may leave exceptional cases unresolved.
+4. Reconstruct the profile and phase, simplify conditions and check real admissibility. A witness establishes consistency for that choice. It cannot prove the differential identity.
+5. Verify the original equation symbolically under the branch assumptions. A timeout, unknown domain or undecided residual leaves the candidate inconclusive. Keep original conditions as evidence even when a shorter equivalent presentation is available.
+
+## Equivalence and coverage
+
+Two trial spaces may be compared before solving when an invertible transformation preserves their basis, phase scale and assumptions. For example $R=2Q-1$ transforms the logistic law into $R_z=(R^2-1)/2$. Dropping the factor $1/2$ without changing the phase would give a different problem. Keep the representative, the aliases and the parameter transport.
+
+For final profiles compare formulas **and** parameter relations, domains, shifts and singularities. Specialization and a continuous limit are weaker statements than equivalence. Equal residuals prove that both solve the equation, not that they are the same family. Only extend a removable singularity after checking the simplified expression again.
+
+The finite catalog, supported transformations and available elimination algorithms bound all coverage claims. See the [research protocol](PROTOCOL.md) for precise status and evidence rules.

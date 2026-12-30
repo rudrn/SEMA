@@ -1,571 +1,265 @@
 # SEMA
 
-SEMA автоматизирует поиск **частных точных решений нелинейных дифференциальных уравнений** методом простейших уравнений Кудряшова. По входному ОДУ или поддерживаемому ПДУ сервис ищет степенные логистические анзацы, решает систему коэффициентов и подставляет каждый кандидат в исходное уравнение. Принятый результат содержит явную формулу, параметры, условия применимости и доказанную нулевую невязку.
+SEMA searches for **particular exact solutions** of nonlinear ordinary differential equations (ODEs) and traveling waves of partial differential equations (PDEs). It uses Kudryashov's method of simplest equations. You supply an equation and assumptions. SEMA constructs candidate profiles, solves for coefficients, and checks each candidate against the original equation with SymPy.
 
-Проект включает CLI и локальный HTTP API. Основной расширенный поиск выполняет эвристика. Для трудных ветвей можно подключить DeepSeek. Все стратегии используют одно символьное ядро на SymPy. SQLite хранит очередь и данные текущих запусков. После публикации Typst, PDF и JSON данные завершённого запуска удаляются из SQLite.
+Start with the local heuristic. Add a language model when you want to explore hypotheses outside the standard plan. Both paths use the same symbolic verifier. A completed search can still leave open mathematical questions.
 
-- [Установка и быстрый запуск](#установка-и-быстрый-запуск)
-- [Формат постановки задачи](#формат-постановки-задачи)
-- [Режимы поиска](#режимы-поиска)
-- [Экспериментальная оценка роли агента](docs/AGENT_EVALUATION.md)
-- [Обязательные этапы исследования](#обязательные-этапы-исследования)
-- [Что входит в отчёт](#что-входит-в-отчёт)
-- [Примеры и опыт без ожидаемой формулы](#примеры-и-опыт-без-ожидаемой-формулы)
-- [HTTP API](#http-api)
-- [Конфигурация и хранение](#конфигурация-и-хранение)
-- [Docker и структура проекта](#docker-и-структура-проекта)
+[Mathematics](docs/MATHEMATICS.md) · [Research protocol](docs/PROTOCOL.md) · [Benchmarks](benchmarks/README.md) · [Agent evaluation](docs/AGENT_EVALUATION.md) · [Architecture](docs/ARCHITECTURE.md) · [Roadmap](docs/ROADMAP.md)
 
-## Установка и быстрый запуск
+## Run your first search
 
-Нужны Python 3.12 или новее и `uv`. Выполняйте команды из корня репозитория. `uv sync --locked` устанавливает зависимости из `uv.lock`, включая Pandoc и Typst для локальной сборки PDF.
-
-Если виртуальное окружение создано до переноса исходников из `src/sema/` в `src/`, выполните один раз `uv sync --locked --reinstall-package sema`.
+Use Python 3.12 or newer. From the repository root, install the locked environment with [uv](https://docs.astral.sh/uv/).
 
 ```sh
 uv sync --locked
-uv run sema benchmarks/fisher.json
+uv run sema benchmarks/fisher.json --mode deterministic --format pdf
 ```
 
-Первый запуск создаёт `.data/sema.db`. После завершения исходник и PDF появляются в `reports/fisher-kpp.typ` и `reports/fisher-kpp.pdf`. CLI печатает Markdown в терминал, включая UUID в разделе **Run details**. Входной пример Фишера задаёт только исходное ПДУ. Детерминированная стратегия выбирает аффинную фазу с символическими коэффициентами. В агентском режиме эту фазу может выбрать модель. Оба коэффициента определяются из системы коэффициентов анзаца.
-
-### Выбрать вывод CLI
-
-| Команда | Результат в терминале |
-| --- | --- |
-| `uv run sema benchmarks/fisher.json` | Markdown |
-| `uv run sema benchmarks/fisher.json --format json` | Структурированный JSON с математическими данными и событиями |
-| `uv run sema benchmarks/fisher.json --format typst` | Путь к сохранённому Typst |
-| `uv run sema benchmarks/fisher.json --format pdf` | Путь к сохранённому PDF |
-| `uv run python bin/run_agent.py benchmarks/fisher.json` | Тот же запуск через скрипт |
-
-Обе версии отчёта на диске формируются независимо от выбранного формата вывода. JSON можно отдельно перенаправить в файл.
+If the project already has a working virtual environment, you can skip the installation and run the executable directly. The remaining shell examples use the macOS and Linux paths.
 
 ```sh
-uv run sema benchmarks/fisher.json --format json > fisher-result.json
+.venv/bin/sema benchmarks/fisher.json --mode deterministic --format pdf
 ```
 
-Код выхода `0` означает, что стратегия завершила поиск. Проверенный набор при этом может быть пуст. Код `1` соответствует сбою, исчерпанному бюджету или недоступному явно запрошенному PDF. Код `2` используется для ошибок ввода и конфигурации, `130` — при прерывании с клавиатуры.
+This example runs locally without a provider key. The command prints the path to the PDF. Open the problem statement first and check the phase convention. Then find a solution branch, read its parameter restrictions, and follow the verification back to the original PDE.
 
-### Проверить установку
+| What you want | CLI option |
+|---|---|
+| Read the report in the terminal | `--format markdown` (default) |
+| Inspect the input, hypotheses, evidence and events | `--format json` |
+| Edit the typeset source | `--format typst` |
+| Open the rendered paper | `--format pdf` |
+| Change report detail | `--verbosity summary`, `standard` or `detailed` |
 
-```sh
-uv run ruff check .
-uv run pytest
-```
+`.venv/bin/python bin/run_agent.py` invokes the same CLI. Its name does not select a model. Use `--mode` to choose a strategy explicitly.
 
-Тесты математического ядра проверяют точные тождества, подстановки и условия на параметры. Агентский сценарий использует fake LLM, а HTTP-тесты проверяют временную базу, очередь, отмену, SSE и оба файла отчёта. Для тестов достаточно локального окружения.
+## Describe an equation
 
-## Формат постановки задачи
-
-### Минимальный запрос для ОДУ
+Write the left side of an equation whose right side is zero. For example, save this request as `problem.json`.
 
 ```json
 {
-  "schema_version": 1,
   "equation": {
+    "name": "logistic-ode",
     "kind": "ode",
-    "expression": "y2 + 5*y1 + 6*y*(1-y)",
+    "expression": "y2 + y1 - 2*y**2*(y-1)",
     "dependent": "y",
     "independent": ["z"]
   },
-  "mode": "deterministic",
-  "target_solution_types": ["nonconstant"]
+  "target_solution_types": ["nonconstant"],
+  "auxiliary_equations": ["logistic"],
+  "ansatz_families": ["polynomial"]
 }
 ```
 
-`expression` — остаток, который приравнивается к нулю. В примере `y1` обозначает \(dy/dz\), `y2` — \(d^2y/dz^2\), а `y` — значение профиля. Запись `y2 + ...` эквивалентна математической записи \(y''+\ldots=0\).
+```sh
+.venv/bin/sema problem.json --mode deterministic --format json > result.json
+```
 
-### ПДУ и бегущая волна
+Here `y1` and `y2` denote the first and second derivatives. As a check, the logistic profile satisfies $y'=y^2-y$ and $y''=(2y-1)(y^2-y)$. Substitution gives $y''+y'-2y^2(y-1)=0$. This check illustrates the output. The search request contains no target formula.
 
-Для ПДУ `independent` содержит пространственную и временную координату в этом порядке. Производные записываются суффиксами `x` и `t` относительно их позиций. Для `dependent: "u"` допустимы, например, `ux`, `ut`, `uxx`, `uxt` и эквивалентная `utx`. Фаза задаётся как \(z=kx+\omega t\). Для \(k\ne0\) скорость движения линии постоянной фазы равна \(-\omega/k\).
+### Traveling waves
+
+For a PDE, list the spatial coordinate first and time second. The following request asks SEMA to determine the viscosity and temporal phase coefficient while keeping the wave number positive.
 
 ```json
 {
   "equation": {
+    "name": "kdv-burgers",
     "kind": "pde",
-    "expression": "uxx + u*(1-u) - ut",
+    "expression": "ut + u*ux + uxxx - mu*uxx",
     "dependent": "u",
     "independent": ["x", "t"],
-    "traveling_wave": {"k": "6**(-1/2)", "omega": "-5/6"}
+    "parameters": ["mu", "k", "omega"],
+    "assumptions": ["k > 0"],
+    "solve_for": ["mu", "omega"],
+    "traveling_wave": {"k": "k", "omega": "omega"}
   },
-  "mode": "deterministic"
+  "target_solution_types": ["nonconstant"],
+  "expand_auxiliary_search": true
 }
 ```
 
-В этом примере запроса коэффициенты `k` и `omega` заданы числами. В `benchmarks/fisher.json` поле `traveling_wave` опущено; выбор редукции протоколируется как отдельная гипотеза. Чтобы определить их в ходе поиска, объявите `"parameters": ["k", "omega"]`, добавьте `"solve_for": ["k", "omega"]` и замените фазу на `"traveling_wave": {"k": "k", "omega": "omega"}`. Для ориентации `k > 0` задайте это условие в `assumptions`. Отчёт сначала показывает цепное правило и общее профильное ОДУ, затем указывает источник коэффициентов. Свободный сдвиг `z0` логистического профиля появляется при интегрировании вспомогательного уравнения.
+The convention is $u(x,t)=y(z)$ with $z=kx+\omega t-z_0$. The speed is $-\omega/k$ for $k\ne0$. Omitting the entire `traveling_wave` object allows the harness to select a symbolic phase when the request has room for the extra unknowns. Supplying an empty object uses its field defaults $k=1$ and $\omega=0$.
 
-| Поле | Что оно определяет |
-| --- | --- |
-| `schema_version` | Текущая схема входа `1`, значение можно опустить |
-| `equation.name` | Необязательное название уравнения для файлов отчёта, например `"Fisher KPP"` |
-| `equation.kind` | `ode` или `pde` |
-| `equation.expression` | Остаток исходного уравнения в ограниченной грамматике |
-| `equation.dependent` | Имя неизвестной функции |
-| `equation.independent` | Одна координата для ОДУ, две для ПДУ |
-| `equation.parameters` | Список объявленных вещественных параметров, по умолчанию пуст |
-| `equation.assumptions` | Сравнения параметров, например `["k > 0", "b != 0"]` |
-| `equation.solve_for` | Подмножество `parameters`, которое разрешено решать вместе с коэффициентами анзаца |
-| `equation.traveling_wave` | Необязательная фаза для ПДУ. `k` и `omega` могут быть точными числами или выражениями из объявленных параметров. При отсутствии поля стратегия может выбрать символическую аффинную фазу |
-| `mode` | `deterministic`, `heuristic`, `heuristic_then_agent`, `baseline`, `agent`, `random_extension`, `llm_extension`, `discovery`, `extended_heuristic` |
-| `target_solution_types` | `nonconstant`, `constant` или оба значения. По умолчанию оба |
-| `auxiliary_equations` | Начальный каталог из `logistic`, `riccati`, `jacobi`, `weierstrass`, `cubic`, `quartic`. Явно заданный каталог ограничивает поиск, если расширение выключено |
-| `ansatz_families` | `polynomial`, `log_derivative`, `laurent`, `mixed`, `elliptic_derivative` |
-| `expand_auxiliary_search` | Расширяет начальный каталог, добавляет смешанные базисы, параметрические законы и допустимые степенные подстановки. По умолчанию включён для агентского запуска без явного `auxiliary_equations` |
-| `auxiliary_parameters` | Параметры включённых простейших уравнений. Принимаются точные числа и выражения из `equation.parameters` |
-| `search_budget` | Клиентские верхние пределы времени, степени, числа вызовов, шагов и токенов |
+- Use explicit multiplication, `**` for integer powers and `1/3` for exact fractions. Write `uxxt` for a mixed derivative. The parser accepts a restricted polynomial grammar. See [input rules](docs/MATHEMATICS.md#input-language).
+- Declare all equation and phase parameters. Use `solve_for` for unknowns the solver may eliminate. A remaining free parameter can still be subject to compatibility conditions.
+- Use `assumptions` for individual comparisons such as `"k > 0"`. Use `source` to record the publication, equation number, page and any specialization made before the search.
+- Select `constant`, `nonconstant` or both in `target_solution_types`. Constants are useful checks but do not count as waves.
+- Use `auxiliary_equations`, `auxiliary_parameters` and `ansatz_families` for a focused experiment. With `expand_auxiliary_search` enabled, initial choices do not restrict the entire catalog. See [auxiliary laws](docs/MATHEMATICS.md#auxiliary-equations) and the [Riccati example](benchmarks/riccati.json).
 
-### Точность, грамматика и область поиска
+## Choose a search strategy
 
-- Доступны целые числа, точные дроби и операции `+`, `-`, `*`, `/`, `**` со скобками. Запись `1/3` сохраняет точность. Умножение пишется явно, например `3*y`. Выражение должно быть полиномом по неизвестной функции и производным.
-- Знаменатели допускаются из констант и параметров. Условия их ненулевости входят в доказательство даже после сокращения. Степени со знаменателем 2 поддерживаются в коэффициентах фазы, например `"6**(-1/2)"`.
-- Структурные границы текущей реализации включают порядок производной до 8, степень по переменным уравнения до 8, длину формулы до 2048 символов, восемь объявленных параметров и четыре разрешённых неизвестных параметра. Глубина и размер синтаксического дерева ограничены парсером.
-- Вес анзаца по умолчанию ограничен четырьмя, конфигурация допускает до восьми. Для ПДУ поддерживается заданная редукция бегущей волны.
-- Выводы относятся к конкретным частным решениям и перебранным гипотезам. Детерминированный и агентский режимы используют один критерий математической проверки. [Математическая спецификация](docs/MATHEMATICS.md)
+The CLI respects an explicit mode, then the mode in the file. If neither is set, the CLI selects `heuristic` for an expanded request and `deterministic` otherwise. HTTP clients should set the mode explicitly. The request model defaults to `deterministic`.
 
-### Выбор простейшего уравнения и анзаца
+| Mode | Who chooses the next hypothesis? | Model API |
+|---|---|---|
+| `deterministic` | A focused search uses the requested laws, bases and balance | No |
+| `baseline` | The scheduler follows the catalog in sequence | No |
+| `heuristic` | The scheduler ranks trials using balance, cost and coverage | No |
+| `extended_heuristic` | A deterministic extension follows the initial trials | No |
+| `random_extension` | A seeded choice selects an item from the extension menu | No |
+| `llm_extension` | The model selects one intervention, then the scheduler continues | Yes |
+| `discovery` | The model proposes additional trials early and receives solver feedback | Yes |
+| `heuristic_then_agent` | The heuristic saves its results before the model proposes additions | Yes |
+| `agent` | The model directs tool calls and can delegate batches. The harness checks coverage | Yes |
 
-| Идентификатор | Определяющий закон | Ключи `auxiliary_parameters` |
-| --- | --- | --- |
-| `logistic` | \(Q'=Q^2-Q\) | Без параметров |
-| `riccati` | \(Q'=aQ^2+bQ+c\) | `a`, `b`, `c`. По умолчанию \(-1,0,1\) |
-| `jacobi` | Нормальные формы Якоби или \(Q'^2=P_4(Q)\) | `form` принимает `sn`, `cn`, `dn`. Параметр `m` по умолчанию `"1/2"`. Для произвольного закона доступен прежний формат `quartic: [p0,p1,p2,p3,p4]` |
-| `weierstrass` | \(Q'^2=4Q^3-g_2Q-g_3\) | `g2`, `g3`. По умолчанию \(4,0\) |
-| `cubic` | \(Q'^2=\sum_{j=0}^3 c_jQ^j\) | `c0`, `c1`, `c2`, `c3` |
-| `quartic` | \(Q'^2=\sum_{j=0}^4 c_jQ^j\) | `c0`, `c1`, `c2`, `c3`, `c4` |
-
-Взвешенный полиномиальный анзац использует степени \(Q\) и, в эллиптических случаях, члены \(Q^jQ'\). У Якоби веса равны 1 и 2, у Вейерштрасса — 2 и 3. Семейство `log_derivative` использует степени \(Q'/Q\) с ограничением \(Q\ne0\). Чтобы найти параметр вспомогательного закона вместе с коэффициентами анзаца, задайте его через символ из `equation.parameters` и добавьте этот символ в `equation.solve_for`.
-
-Следующие поля можно добавить к готовому запросу. Все выбранные пары закона и семейства используют общий бюджет запуска.
-
-```json
-{
-  "auxiliary_equations": ["logistic", "riccati", "jacobi", "weierstrass"],
-  "ansatz_families": ["polynomial", "log_derivative"],
-  "auxiliary_parameters": {
-    "riccati": {"a": 1, "b": 2, "c": 3},
-    "jacobi": {"m": "1/2"},
-    "weierstrass": {"g2": 4, "g3": 0}
-  }
-}
-```
-
-[Формулы ветвей, локальные решения квартика и границы каталога](docs/MATHEMATICS.md#каталог-простейших-уравнений-m4).
-
-## Режимы поиска
-
-### Детерминированный
-
-Сначала символьное ядро рассчитывает доминирующий баланс. Затем режим обрабатывает постоянный анзац, если он запрошен, и совместимые положительные целые веса для каждой выбранной пары закона и анзаца. Если для пары нет подходящего веса из баланса, режим перебирает её допустимые веса до \(N_{\max}\). Формулы, система коэффициентов и доказательство вычисляются локально.
-
-```sh
-uv run sema benchmarks/nonlinear_transport.json --mode deterministic --format pdf
-```
-
-### Baseline, Heuristic и Agent
-
-Для сравнения `baseline` проходит единый каталог в фиксированном порядке. `heuristic` пересчитывает приоритеты после каждой попытки по балансу, размеру системы, затратам и найденным профилям. `agent` даёт DeepSeek возможность выбирать анзац и менять приоритеты, сохраняя тот же каталог для обязательного покрытия. Все три стратегии используют одно символьное ядро и правила верификации. Через `search_budget.cas_seconds` можно ограничить суммарное время работы математических инструментов отдельно от `run_seconds`.
-
-Без явных ограничений запроса расширенный поиск получает до суток на задачу, до часа на один вызов математического инструмента и до 4096 вызовов. Отдельного ограничения на суммарное время CAS по умолчанию нет. Значение 120 секунд ниже служит для сопоставления стратегий. Для более глубокого поиска уберите `--cas-seconds`. Параметры командной строки скрипта по умолчанию берутся из настроек проекта. Если у вас сохранился старый `.env`, проверьте значения `MAX_RUN_SECONDS`, `MAX_TOOL_SECONDS` и `MAX_TOOL_CALLS`.
-
-Скрипт сравнения использует одинаковые входы и лимиты для всех стратегий. Он выводит метрики и UUID в терминал, а Typst, PDF и технические данные сохраняет в отдельном каталоге внутри `.data`. Для сравнения при одинаковом общем времени задайте `--wall-seconds`. Для сравнения при одинаковом времени CAS дополнительно задайте `--cas-seconds` и достаточный общий лимит. `--agent-repeats` задаёт число независимых агентских повторов. Параметр `--modes baseline heuristic` запускает только локальные стратегии.
-
-В сводке сравнения `effective_mode` отделяет прогоны с резервным поиском после сбоя провайдера или без выполненной математической гипотезы модели. Причина сбоя API доступна в `provider_failure`. Метрики `catalog_aliases`, `catalog_equivalents_with_result` и `duplicates_prevented` показывают соответственно число эквивалентных записей, исключённых при планировании, число исключённых записей с доступным результатом представителя и число повторных запросов инструментов, обработанных без нового вычисления.
-
-```sh
-.venv/bin/python bin/run_benchmark.py benchmarks/{kdv_burgers,modified_kdv_burgers,quadratic_reaction,cubic_reaction,kuramoto_sivashinsky,quadratic_diffusion,cubic_diffusion}.json --cas-seconds 120 --agent-repeats 2 --data-dir .data/experiments/optimization-equal-cas
-```
-
-В `research.metrics` доступны измеренные секунды CAS и LLM, гипотезы и системы, таймауты, предотвращённые повторы, время до обнаружения проверенных профилей и семейств. Число канонических семейств основано на доказанных объединениях и остаётся оценкой при неполном анализе эквивалентности. Опубликованные эталоны проверяются изолированными тестами. Прежний проверенный прогон можно использовать как дополнительный контроль покрытия после эксперимента.
-
-```sh
-.venv/bin/python tests/test_equation_reports.py --compare-reference reference-run.json experiment-run.json
-```
-
-Остановленный по бюджету, прерванный или отменённый запуск можно продолжить командой `.venv/bin/sema --resume UUID --format pdf` или запросом `POST /v1/runs/UUID/resume`. Продолжение получает новый UUID, сохраняет ссылку `research.resumed_from` и открывает новый сегмент с бюджетом исходного запроса. Решения, очередь и символические ветви переносятся из контрольной точки в SQLite или из существующего архива. Выполненные гипотезы повторно в обычную очередь не попадают.
-
-### Продолжение поиска из общего состояния
-
-Для файлов с `expand_auxiliary_search: true` CLI по умолчанию выбирает `heuristic`. Явный режим имеет приоритет. HTTP и узкие запросы сохраняют прежний режим по умолчанию. Обычный поиск работает без API.
+For a local search with no model calls, run
 
 ```sh
 .venv/bin/sema benchmarks/kuramoto_sivashinsky.json --mode heuristic --format pdf
 ```
 
-### Управление поиском через DeepSeek
+### Connect a model
 
-Все три модельных режима поиска (`agent`, `discovery`, `llm_extension`) получают [общую методику по работам Кудряшова](templates/agent/simplest_equation_method.md.j2). В ней описаны построение смешанных анзацев, шестишаговый алгоритм, преобразования переменных и границы текущего символьного ядра. [Сопоставление со статьями](docs/MATHEMATICS.md) отделяет математические идеи от доступных операций. Сами PDF и эталонные решения в API не передаются.
+**Model calls may incur charges.** Start with a small explicit budget. Create `.env` from [the example](.env.example) only if you do not already have one. Set `DEEPSEEK_API_KEY` locally. Use `DEEPSEEK_BASE_URL` and `DEEPSEEK_MODEL` for the endpoint and model identifier supplied by your provider. The defaults are `https://api.deepseek.com` and `deepseek-flash`. Keep credentials out of research requests, logs and version control.
 
-Расширенный `agent` начинает с инструкции по методу и результата символьного анализа. На каждом ходе модель получает доступные инструменты, сведения об оставшемся бюджете, покрытиях, недавних профилях и идентификаторах нерешённых ветвей. Она может выбрать собственный анзац, запросить коэффициентную систему, изучить остаточные уравнения, изменить приоритет, повторить попытку с другим исключением или делегировать серию планировщику. Команда с реальным API, требующая ключа провайдера,
+[DeepSeek tool calling](https://api-docs.deepseek.com/guides/tool_calls/) · [Polza quickstart](https://polza.ai/docs/glavnoe/quickstart)
 
-```sh
-.venv/bin/sema benchmarks/controls/oscillator.json --mode agent --format pdf
-```
+### Run the heuristic before the agent
 
-Например, модель может вызвать `search_batch` со следующими аргументами.
-
-```json
-{"auxiliaries":["jacobi","weierstrass"],"count":6,"stop_on":"unresolved"}
-```
-
-Планировщик выбирает до шести ещё не рассмотренных вариантов этих законов. Получив нерешённую ветвь, агент видит её идентификатор и может запросить подробности через `list_hypotheses`. Когда агент останавливается, повторяет одинаковое действие без продвижения или теряет связь с провайдером, обычный планировщик использует оставшийся бюджет. Фиксированной доли времени для него нет. При исчерпании общего бюджета могут остаться непроверенные гипотезы. Режимы без модели и однократные эксперименты остаются доступными отдельно.
-
-В метриках `hypotheses_executed_by` и `new_families_by` прямой выбор модели обозначен `agent`, выбор внутри делегированной серии — `agent_batch`, самостоятельный поиск планировщика — `heuristic`. Количество новых записей не доказывает математическую новизну.
-
-### Независимый поиск и память
-
-Новая задача всегда создаёт собственное состояние. Даже при повторной отправке того же уравнения SEMA не подставляет предыдущие решения, диалоги или очереди. В пределах одной задачи модель видит текущие результаты. Продолжение через `--resume` и эксперимент `--paired` явно передают сохранённый снимок. В приведённой ниже команде каждый режим заново выполняет анализ и начальные вычисления.
-
-```sh
-.venv/bin/python bin/run_benchmark.py benchmarks/extension/*.json --blind --modes discovery extended_heuristic heuristic --cas-seconds 30 --agent-steps 6 --tool-seconds 12 --data-dir .data/experiments/independent
-```
-
-`heuristic` исследует стандартный план. `extended_heuristic` после двух базовых попыток проверяет детерминированную подборку расширений. `discovery` делегирует предложение расширений модели через API. В обоих расширенных режимах параметр `agent_steps` ограничивает число предложений. После расширения на оставшемся бюджете продолжается базовый поиск. Для запуска только локальных стратегий исключите `discovery` из команды. Прежний `agent` сохранён для экспериментов с управлением всей очередью.
-
-### Агент после эвристики
-
-Для полного прохода по плану эвристики с последующим поиском через API используйте общие лимиты проекта. На одно уравнение выделяется до 24 часов, включая оба этапа. Агент получает до 128 обращений к модели и до 4 096 000 токенов. Это платные запросы. Проход может закончиться раньше, когда у модели нет новых предложений.
+This example allows up to 60 seconds of symbolic computation for the first stage and 120 seconds **in total** per equation. Unused time carries forward. Model latency counts toward wall time.
 
 ```sh
 .venv/bin/python bin/run_benchmark.py benchmarks/challenges/*.json \
-  --blind --modes heuristic_then_agent \
+  --blind --modes heuristic_then_agent --heuristic-cas-seconds 60 \
+  --cas-seconds 120 --agent-steps 10 --tool-seconds 20 \
   --data-dir .data/experiments/heuristic-first
 ```
 
-В JSON используйте `"mode": "heuristic_then_agent"` без `search_budget`.
-Для ограниченного эксперимента можно отдельно задать `--heuristic-cas-seconds` и больший общий `--cas-seconds`. Ограничение первого этапа включает анализ. Без него эвристика выполняется
-до конца плана или общего лимита. Если лимит исчерпан, вызова модели не будет.
-Время всего запуска и число вызовов инструментов общие. При досрочном
-окончании плана оставшееся время доступно агенту. Если эвристика исчерпала
-свой лимит, итоговая причина `heuristic_cas_time` указывает на неполное
-покрытие, даже когда расширение отработало успешно. Общий лимит имеет приоритет.
+For the full configured limits, omit the four budget flags. The heuristic can then use the entire run before the model receives a turn. In a JSON request, place these fields alongside `equation`.
 
-Событие `heuristic_stage_finished` сохраняет состояние перед первым
-запросом к модели. В `research.metrics.heuristic_stage.solution_ids`
-перечислены идентификаторы уже проверенных профилей. Для агентских гипотез
-используется источник `discovery`. Более подробный разбор есть
-в [описании архитектуры](docs/ARCHITECTURE.md#от-предложения-к-формуле).
-
-### Исследование за пределами плана
-
-Режим `discovery` использует реальный API. После двух начальных непостоянных гипотез эвристики или сразу после загрузки снимка модель предлагает по одному анзацу. Она видит уравнение, балансы, план, последние попытки, фрагменты нерешённых систем и обратную связь. Совпадения по каноническому ключу отсекаются до символьных вычислений. Можно изменить базис, выбрать другую комбинацию фиксированных, свободных и определяемых коэффициентов или допустимое преобразование. Все предложения проходят через штатный инструмент и символьную проверку.
-
-При остановке модели, повторном отклонении или исчерпании шагов планировщик продолжает обычный поиск в пределах остатка бюджета. Если модель не выполнила гипотез или произошёл сбой провайдера, оценка помечает продолжение как `discovery_with_fallback`. Отличающийся ключ гипотезы не доказывает математическую новизну. Оценка отдельно показывает идентификаторы профилей, найденных по прямому предложению модели и отсутствующих у эвристики. Затем требуется проверить перепараметризации, ограничения и области определения.
-
-Для сравнения с общей начальной точкой после восьми вызовов инструментов можно выполнить
-
-```sh
-d=.data/experiments/discovery-$(date +%Y%m%d-%H%M%S)
-mkdir -p "$d"
-.venv/bin/python bin/run_benchmark.py benchmarks/controls/*.json --paired --prefix-calls 8 --blind --modes heuristic discovery --cas-seconds 120 --data-dir "$d" > "$d/results.jsonl"
-.venv/bin/python tests/evaluate_extensions.py "$d"
+```json
+{
+  "mode": "heuristic_then_agent",
+  "search_budget": {
+    "heuristic_cas_seconds": 60,
+    "cas_seconds": 120,
+    "agent_steps": 10,
+    "tool_seconds": 20
+  }
+}
 ```
 
-### Однократный выбор
+The `heuristic_stage_finished` event records the boundary. Compare `research.metrics.heuristic_stage.solution_ids` with final profiles and inspect hypotheses selected by `discovery`. An increase in records can reflect a change of parametrization. The [evaluation notes](docs/AGENT_EVALUATION.md) give concrete examples.
 
-В режимах `random_extension` и `llm_extension` после первых двух непостоянных гипотез можно один раз изменить следующий выбор. При запуске из сохранённого состояния этот выбор происходит сразу. Обоим доступны одинаковые продолжения с подходящим полюсным весом и до четырёх нерешённых гипотез для повторной попытки. При отсутствии совпадений по весу доступны остальные варианты. Далее работает эвристика.
+### Compare strategies
 
-- `random_extension` выбирает равномерно по индексу. Поле `extension_seed` в запросе задаёт воспроизводимый выбор при одинаковом состоянии.
-- `llm_extension` в закрытом режиме вызывает API один раз, передаёт модельное уравнение, баланс, фрагменты нерешённых систем, ограничения и предыдущие попытки. На ожидание ответа отводится до 120 секунд. Для вычислений резервируется оставшийся бюджет CAS или время одной операции, если бюджет CAS не задан. Резерв ограничен половиной оставшегося общего времени. Если собственный анзац в открытом режиме не прошёл проверку формата до запуска вычислений, модель может один раз выбрать вариант из меню в пределах оставшихся шагов, времени и токенов. Оба запроса учитываются в расходах. При недоступности модели вычисления продолжает эвристика.
-- `open_extension: true` в режиме `llm_extension` дополнительно разрешает модели передать собственный анзац. Это отдельный исследовательский опыт с более широким пространством действий. Его результаты следует оценивать отдельно.
+Each normal submission starts with fresh research state. The same equation name only determines the public report path. A deliberate resume or a paired experiment carries forward earlier evidence.
 
-Команда ниже использует реальный API для режима `llm_extension`. Для полностью локального опыта удалите этот режим из списка. Используйте новый каталог для каждой серии.
+For a **local** comparison of the seven manuscript equations, run this command in Bash or Zsh.
+
+```sh
+.venv/bin/python bin/run_benchmark.py benchmarks/{kdv_burgers,modified_kdv_burgers,quadratic_reaction,cubic_reaction,kuramoto_sivashinsky,quadratic_diffusion,cubic_diffusion}.json \
+  --blind --modes baseline heuristic --cas-seconds 120 \
+  --data-dir .data/experiments/local-comparison
+```
+
+The script emits one JSON line per run. `--blind` removes names, source data and manual catalog hints. It preserves equation assumptions, phase choices and `solve_for`. In particular, the supplied cases (4), (6) and (7) fix $k=1$, and (7) sets $\beta=0$ because the printed term is ambiguous. See the [benchmark notes](benchmarks/README.md) before generalizing the results.
+
+For a **paid** paired study, use a fresh directory. This example compares continuations from a shared checkpoint. The prefix is excluded from new discoveries.
 
 ```sh
 d=.data/experiments/paired-$(date +%Y%m%d-%H%M%S)
 mkdir -p "$d"
 .venv/bin/python bin/run_benchmark.py benchmarks/controls/*.json \
-  --paired --blind --agent-repeats 5 --seed 42 \
-  --modes baseline heuristic random_extension llm_extension \
-  --cas-seconds 120 \
-  --data-dir "$d" | tee "$d/results.jsonl"
+  --paired --prefix-calls 2 --blind --modes heuristic agent \
+  --cas-seconds 120 --agent-repeats 5 --seed 42 --data-dir "$d" > "$d/results.jsonl"
 .venv/bin/python tests/evaluate_extensions.py "$d"
 ```
 
-`--paired` строит один общий снимок на уравнение. Его создание имеет отдельный бюджет с ограничением `--prefix-calls` (по умолчанию два вызова, включая выбор фазы и поиск констант при необходимости). Все режимы, включая последовательный перебор, продолжают один снимок с новым равным бюджетом. Каждый повтор перемешивает порядок запуска. Для сравнения по полному времени уберите `--cas-seconds`. Для сравнения с нуля уберите `--paired`. Вне парного режима повторяются только стохастические стратегии и прежний агент.
+For equal wall time, use `--wall-seconds` instead of `--cas-seconds`. A fixed seed controls scheduling and seeded choices. It cannot reproduce a provider response or the exact point of a timeout.
 
-`--blind` удаляет название, источник и ручной выбор вспомогательных законов, коэффициентов и семейств анзаца. Используйте этот флаг только когда эти настройки служат подсказками. Уравнение, допущения и параметры самой задачи сохраняются. Вместо контрольных задач можно передать `benchmarks/kudryashov_*.json`. Сопоставление опубликованных профилей происходит после поиска в отдельном процессе оценки. Из знаменателя прироста исключаются эталоны, уже найденные в снимке.
+## Read and preserve results
 
-Сравнивайте `new_canonical_families`, `new_nondegenerate_families`, `new_verified_profiles` и `new_families_by`. Последняя метрика показывает, кто выбрал гипотезу первого обнаружения. Для оценки выигрыша требуется парное сравнение с продолжением той же эвристикой. Различие идентификаторов профилей не доказывает математическую новизну. Активность модели измеряется отдельно от времени ожидания API. Стоимость в деньгах требует фактического тарифа и данных биллинга.
+1. Check `status` and `reason`. A budget-exhausted run can contain valid solutions. The CLI returns 0 for completion, 1 for an incomplete run or unavailable export, 2 for input or configuration errors, and 130 on keyboard interruption.
+2. Check `search_coverage`, `skipped_hypotheses` and `unresolved_branches`. A timeout leaves the mathematical question open.
+3. For each profile in `research.solutions`, inspect its originating hypothesis, parameter relations, domain and verification evidence. Accepted profiles require `verified` and an identically zero residual.
+4. Use `research.solution_families` to compare representations. Distinguish candidate records, realizations, algebraic branches and families. Canonicalization proves only some equivalences.
 
-### Агентский
+By default, `reports/` holds the latest Typst and PDF for each named equation. A later run with the same name replaces those files. `.data/run-reports/` preserves Markdown, Typst, PDF and the structured JSON by UUID. Benchmark runs use the selected `--data-dir`. Archive JSON contains the evidence needed for comparison and resume. Deleting it can make a published run impossible to resume.
 
-DeepSeek выбирает порядок проверки гипотез. После остановки модели SEMA продолжает обход зарегистрированного пространства в пределах доступного бюджета. В расширенном режиме действуют серверные и клиентские ограничения времени, веса, шагов, вызовов и токенов. Явно ограниченный каталог без расширения использует заданные клиентом лимиты и серверный тайм-аут отдельной операции. Отчёт последовательно показывает все выполненные гипотезы, включая незавершённые попытки, и явно отмечает отсутствующие записи вычислений. Формулы и доказательства берутся из символьного расчёта. При `editorial_review: true` комментарий DeepSeek сохраняется в техническом JSON.
-
-Каждый запуск CLI или запрос `POST /v1/runs` получает новый UUID и начинает исследование с исходного уравнения, выбранного каталога и пустого журнала гипотез. Это относится и к повторной отправке одинакового запроса. Запросы `GET` по UUID читают данные уже созданного запуска.
-
-1. Создайте локальный `.env` по `.env.example` и добавьте `DEEPSEEK_API_KEY`.
-2. Для прямого API используются `https://api.deepseek.com` и проектный идентификатор модели `deepseek-flash`. Для Polza укажите её ключ в той же переменной и задайте адрес и модель ниже.
-3. Запустите CLI с `--mode agent` или укажите `"mode": "agent"` при отправке JSON через API. В отчёте остаются версия протокола, модель, токены, действия и проверенные результаты.
-
-```dotenv
-DEEPSEEK_API_KEY=
-DEEPSEEK_BASE_URL=https://polza.ai/api/v1
-DEEPSEEK_MODEL=deepseek/deepseek-v4.1-flash
-```
+After successful publication, SEMA removes the corresponding SQL records. A failed export leaves the data in SQLite for retry. To continue a cancelled, interrupted or budget-exhausted search, use its UUID with the same storage settings.
 
 ```sh
-uv run sema benchmarks/nonlinear_transport.json --mode agent --format json
+.venv/bin/sema --resume "$RUN_ID" --format pdf
 ```
 
-Формат инструментария и настройка режима рассуждений зависят от провайдера. [DeepSeek Tool Calls](https://api-docs.deepseek.com/guides/tool_calls/) · [Polza Quickstart](https://polza.ai/docs/glavnoe/quickstart)
+A continuation gets a new UUID and reuses the saved request. To change the input or strategy, submit a fresh request.
 
-## Обязательные этапы исследования
+## Run the HTTP service
 
-Полный контракт с версиями, статусами, структурой доказательства и правилами экспорта зафиксирован в [docs/PROTOCOL.md](docs/PROTOCOL.md).
-
-1. **Зафиксировать постановку.** Сохранить исходное уравнение, предположения, координаты, параметры фазы и разрешённые неизвестные. Проверить грамматику, присвоить UUID и записать эффективные лимиты.
-2. **Выполнить редукцию.** Для бегущей волны перейти от исходных производных к производным \(Y(z)\), сохранив фазу и таблицу подстановки. Для автономного ОДУ использовать профиль непосредственно.
-3. **Найти доминирующий баланс.** Подставить ведущую форму \(Y\sim A s^{-p}\), определив показатель каждого монома. Найти равенство ведущих показателей, проверить исчезновение ведущего коэффициента, зафиксировать амплитуды и ветвевые условия.
-4. **Выбрать гипотезу.** Выбрать простейшее уравнение, семейство и точный вес \(N\). При \(N>0\) потребовать ненулевой коэффициент старшего веса. Повтор уже вычисленной гипотезы получает отметку в журнале.
-5. **Собрать коэффициентные уравнения.** Построить анзац и получить производные по определяющему закону. Свести подставленный остаток к коэффициентам независимых мономов.
-6. **Решить систему по ветвям.** Подобрать коэффициенты и только параметры из `solve_for`. При делении на потенциально нулевой ведущий коэффициент учесть нулевую и ненулевую ветви. Сохранить доступные шаги исключения, вырождения и несовместимые условия.
-7. **Проверить оригинал.** Восстановить явный или локальный неявный профиль в исходных координатах, подставить в исходное уравнение и символьно установить тождество. Зафиксировать результат по ветви. В набор доказанных решений допускаются статус `verified` и точная нулевая невязка.
-8. **Сохранить данные и собрать отчёт.** Сформировать отчёт из символьных результатов. Редакторский вызов выполняется только при `editorial_review: true`. Записать терминальное событие, сохранить самостоятельный документ Typst и собрать из него PDF. После записи JSON с доказательствами и журналом удалить записи запуска из SQLite.
-
-| Уровень | Как интерпретировать статус |
-| --- | --- |
-| Запуск | `completed` означает достижение условия остановки стратегии. `budget_exhausted` показывает, что исчерпан общий предел |
-| Гипотеза | `verified` означает наличие проверенного кандидата. `inconsistent`, `timeout`, `unsupported` и `inconclusive` описывают исход данной попытки |
-| Кандидат | `verified` — доказанная нулевая невязка при указанных условиях. `rejected` — опровержение. `inconclusive` — недостаточно символьных данных |
-
-## Что входит в отчёт
-
-### Typst и PDF
-
-1. **Original equation** приводит исходное уравнение и входные допущения.
-2. **Change of variables** показывает фазу, преобразование производных и редуцированное уравнение.
-3. **Dominant balance and ansatz degree** показывает показатели степеней, выбор \(p\), ведущий коэффициент и вес анзаца.
-4. **Ansatz, coefficient system, and verification** содержит производные анзаца, коэффициентную систему, решение по ветвям и проверку исходного уравнения.
-5. **Run timeline** и **Run details** фиксируют события, UUID, версии протоколов, причину остановки и расход бюджета.
-6. **Verified particular solutions** завершает отчёт списком всех проверенных профилей с условиями, областями и свободными параметрами. При пустом результате отчёт это явно указывает.
-
-Pandoc переводит расчётный Markdown в самостоятельный англоязычный документ Typst с оформлением из `page.typ`. Typst переносит длинные формулы по математическим операторам, в том числе в ячейках таблиц. PDF компилируется из сохранённого `.typ`. Имя видимого файла берётся из `equation.name`. Для входа без имени подпись строится по формуле и дополняется хешем.
-
-### JSON и воспроизводимость
-
-Для каждого имени уравнения публикуется один научный отчёт в Typst и PDF. Файлы заменяют одноимённые документы предыдущего запуска. Markdown, Typst, PDF и JSON по UUID хранятся в `.data/run-reports/` при стандартных настройках. В `source` записываются версии SEMA, Python и SymPy, базовый коммит Git, признак локальных изменений в файлах расчёта и SHA-256 этих файлов. Для повторения расчёта используйте зафиксированную версию кода и зависимости из `uv.lock`. При другом серверном бюджете перенесите `limits` из `.json` в `search_budget` входа и проверьте, что сервер допускает указанные значения.
-
-
-Используйте `research.analysis` для редукции и баланса, `research.hypotheses` для попыток, `research.solutions` для подтверждённых профилей и `events` для полного упорядоченного журнала. Поле `protocol` выделяет версию математического протокола и версию отчёта. Выражения имеют текстовую, LaTeX и структурированную формы, а условия и точная невязка хранятся рядом с кандидатом. API и CLI JSON для агентского режима могут содержать `research.report_narrative` с пояснениями редактора, моделью, статусом и токенами отдельного вызова. `research.usage.tokens` включает и поиск, и написание отчёта.
-
-Markdown, исходник Typst и PDF доступны через HTTP. Для исходника укажите `?format=typst`. API читает завершённые запуски, решения и события из сохранённого JSON по UUID. При сбое публикации записи остаются в SQLite, а новый запуск сервиса повторяет публикацию. Храните JSON вместе с отчётами для последующего чтения через API.
-
-Чтобы пересобрать отчёт после правки исходника, выполните команду с установленным Typst CLI.
+Use one scheduler per database. Stop the CLI or choose a separate `DATA_DIR` before starting the server. An explicit `DATABASE_URL` overrides the SQLite location.
 
 ```sh
-typst compile reports/kdv-burgers.typ
+.venv/bin/python -m uvicorn sema.api.app:app --host 127.0.0.1 --port 8000 --workers 1
 ```
 
-### Где менять оформление
-
-| Файл | Назначение |
-| --- | --- |
-| [templates/agent/researcher.md.j2](templates/agent/researcher.md.j2) | Промпт для выбора гипотез |
-| [templates/agent/simplest_equation_method.md.j2](templates/agent/simplest_equation_method.md.j2) | Памятка по МПУ и правила выбора следующей гипотезы для включённого каталога |
-| [templates/agent/report_writer.md.j2](templates/agent/report_writer.md.j2) | Промпт для пояснений к расчёту в агентском режиме |
-| [templates/report/report.md.j2](templates/report/report.md.j2) | Структура и текст отчёта |
-| [templates/report/hypothesis.md.j2](templates/report/hypothesis.md.j2) | Коэффициентная система и решение по ветвям |
-| [templates/report/verification.md.j2](templates/report/verification.md.j2) | Таблицы производных и вычисление невязки |
-| [templates/report/events.md.j2](templates/report/events.md.j2) | Хронология запуска |
-| [templates/report/page.typ](templates/report/page.typ) | Шрифты, поля и оформление PDF |
-
-## Примеры и опыт без ожидаемой формулы
-
-| Сценарий | Что проверяет |
-| --- | --- |
-| [fisher.json](benchmarks/fisher.json) | Уравнение Фишера без заданной фазы. Коэффициенты фазовой гипотезы определяются из расчёта |
-| [logistic.json](benchmarks/logistic.json) | Автономное ОДУ с логистическим балансом |
-| [nonlinear_transport.json](benchmarks/nonlinear_transport.json) | Синтетическое ПДУ с нелинейным переносом и определяемой фазой. Вход содержит постановку без ожидаемого профиля |
-| [riccati.json](benchmarks/riccati.json) | \(y'=y^2+2y+3\), ветвь Риккати с отрицательным дискриминантом |
-| [jacobi.json](benchmarks/jacobi.json) | \(y''=y^3-3y/2\), профиль \(\operatorname{sn}\) с \(m=1/2\) |
-| [jacobi_quartic.json](benchmarks/jacobi_quartic.json) | \(y''=2y^3\), локальный профиль из \(Q'^2=1+Q^4\) |
-| [weierstrass.json](benchmarks/weierstrass.json) | ПДУ Кортевега–де Фриза с заданной фазой, полюсная и ограниченная волны |
-| [log_derivative.json](benchmarks/log_derivative.json) | \(y'=y^2\), анзац \(Q'/Q\) для вырожденного закона Вейерштрасса |
-
-Команда `uv run sema benchmarks/weierstrass.json --format pdf` публикует Typst и PDF. Для другого примера укажите соответствующий JSON.
-
-### Научный отчёт и технические данные
-
-В `reports/` публикуются `<name>.typ` и `<name>.pdf`. Научный отчёт строится детерминированно. Подробность задаётся полем `report_verbosity` или параметром CLI `--verbosity summary|standard|detailed`. Хронология, версии ПО и журнал инструментов доступны в существующем JSON запуска по UUID и через `GET /v1/runs/{id}/report?format=json`.
-
-Во входном JSON можно выбрать `adaptive_search: true` для перебора остальных допустимых весов в детерминированном режиме. Параметр `equation.first_integral: true` включает проверяемую редукцию на один порядок для профильных ОДУ, допускающих полиномиальную первообразную. Новые семейства анзацев подключаются через `ansatz_families`.
-
-В агентском режиме `solve_with_ansatz` принимает `operation: inspect|coefficients|solve`. Базис задаётся списком степеней `q`, `velocity` и `log_derivative`. Режим `fixed` принимает точное значение коэффициента, `free` оставляет вещественный символ, `solve` добавляет его в коэффициентную систему. `exact_weight: false` разрешает вырождение старших коэффициентов, а `root_degree` от 2 до 4 задаёт полином от положительного вещественного корня вспомогательной функции. Необследованные гипотезы и проблемы решателя видны через `list_hypotheses` и в технических данных запуска.
-
-Независимые регрессии по опубликованным профилям, включая разделы 4 и 6 статьи 2005 года, выполняются командой `uv run pytest -q tests/integration/test_published_solutions.py`. Эталонные профили доступны только тестам.
-
-### Тест всех семи уравнений из рукописи
-
-Выполните из корня проекта с установленным виртуальным окружением.
+In a second terminal, submit a local example and save the returned UUID.
 
 ```sh
-.venv/bin/python -m pytest -q tests/test_equation_reports.py
+base=http://127.0.0.1:8000
+curl -fsS "$base/health"
+RUN_ID=$(curl -fsS -X POST "$base/v1/runs" -H 'Content-Type: application/json' \
+  --data-binary @benchmarks/fisher.json | .venv/bin/python -c 'import json,sys; print(json.load(sys.stdin)["run_id"])')
+curl -fsS "$base/v1/runs/$RUN_ID"
+curl -fsSN "$base/v1/runs/$RUN_ID/events"
 ```
 
-Тест проверяет все семь [уравнений из рукописи](benchmarks/README.md), подставляет найденные профили в исходные ПДУ и собирает Typst и PDF во временной папке. Встроенная тестовая модель работает без сети и ключа API.
-
-Для повторного исследования и перезаписи семи отчётов в `reports/` используется штатная база `.data/sema.db`. Команда без аргументов запускает локальную эвристику. Старый флаг `--offline` также работает.
+For event replay, include `-H 'Last-Event-ID: 4'`. Once the run finishes, retrieve its solutions and report.
 
 ```sh
-.venv/bin/python tests/test_equation_reports.py
+curl -fsS "$base/v1/runs/$RUN_ID/solutions"
+curl -fsS "$base/v1/runs/$RUN_ID/report?format=pdf" -o run-report.pdf
 ```
 
-Следующая команда разрешает по одному запросу к DeepSeek на уравнение для выбора дополнительной гипотезы. Для прежнего многошагового режима замените `llm_extension` на `agent`. Оба требуют `DEEPSEEK_API_KEY` при прямом запуске скрипта. Вызовы pytest работают без сети.
+The report endpoint also accepts `markdown`, `typst` and `json`. Use `POST /v1/runs/{id}/cancel` to stop an active run or `POST /v1/runs/{id}/resume` to continue an eligible one. See the [API contract](docs/ARCHITECTURE.md#http-api).
 
-```sh
-.venv/bin/python tests/test_equation_reports.py --mode llm_extension
-```
-
-### Постановка нового опыта
-
-Перед запуском зафиксировано уравнение
-
-\[
-u_t=u_{xx}+6u\,u_x+u(u-1)(3u+4).
-\]
-
-Численные коэффициенты исходного ПДУ фиксированы. Разрешено искать \(k>0\) и \(\omega\in\mathbb R\) для фазы \(z=kx+\omega t\). Запрошены только непостоянные решения. Это проверка способности SEMA найти точный профиль по постановке, сформированной до вычислений.
-
-```sh
-uv run sema benchmarks/nonlinear_transport.json --mode deterministic --format json \
-  > nonlinear-transport-result.json
-```
-
-### Наблюдаемый результат
-
-В исходном детерминированном прогоне баланс дал \(p=1\). Для \(N=1\) ядро нашло шесть проверенных непостоянных ветвей следующего вида при \(z_0\in\mathbb R\).
-
-\[
-u(x,t)=a+\frac{b}{1+\exp(kx+\omega t-z_0)}.
-\]
-
-В таблице \(r=\sqrt{3}\). Параметры записаны в символьно упрощённом виде.
-
-| № | \(a\) | \(b\) | \(k\) | \(\omega\) |
-| --- | --- | --- | --- | --- |
-| 1 | \(1\) | \(-1\) | \((3-r)/2\) | \(-1-3r/2\) |
-| 2 | \(1\) | \(-1\) | \((3+r)/2\) | \(-1+3r/2\) |
-| 3 | \(1\) | \(-7/3\) | \(7/2-7r/6\) | \(-7/3+7r/6\) |
-| 4 | \(1\) | \(-7/3\) | \(7/2+7r/6\) | \(-7/3-7r/6\) |
-| 5 | \(0\) | \(-4/3\) | \(2-2r/3\) | \(-4/3+8r/3\) |
-| 6 | \(0\) | \(-4/3\) | \(2+2r/3\) | \(-4/3-8r/3\) |
-
-После поиска все шесть формул дополнительно проверены прямым символьным дифференцированием по \(x,t\). Для каждой формулы \(k>0\), \(b\ne0\) и остаток \(u_{xx}+6u\,u_x+u(u-1)(3u+4)-u_t\) тождественно равен нулю. Таблица фиксирует результат поиска в логистическом анзаце степени 1.
-
-## HTTP API
-
-### Запустить сервер
-
-```sh
-uv run uvicorn sema.api.app:app --host 127.0.0.1 --port 8000 --workers 1
-```
-
-API предназначен для локальной работы с одним процессом Uvicorn. Интерактивная схема доступна по `/docs`. Для текущей базы на диске используется один планировщик. Чтобы запустить CLI одновременно с API, выберите другую базу или `DATABASE_URL=sqlite://` для разового CLI.
-
-### Отправить задачу и получить UUID
-
-```sh
-curl -fsS http://127.0.0.1:8000/health
-curl -fsS -X POST http://127.0.0.1:8000/v1/runs \
-  -H 'Content-Type: application/json' \
-  --data-binary @benchmarks/nonlinear_transport.json
-```
-
-Сервер отвечает `202 Accepted` и возвращает `run_id` вместе с начальным состоянием `pending`. Подставьте этот UUID в `RUN_ID`.
-
-```sh
-RUN_ID='UUID из ответа'
-curl -fsS "http://127.0.0.1:8000/v1/runs/$RUN_ID"
-curl -fsS "http://127.0.0.1:8000/v1/runs/$RUN_ID/solutions"
-curl -fsS "http://127.0.0.1:8000/v1/runs/$RUN_ID/report" -o run-report.md
-curl -fsS "http://127.0.0.1:8000/v1/runs/$RUN_ID/report?format=json" -o run-report.json
-curl -fsS "http://127.0.0.1:8000/v1/runs/$RUN_ID/report?format=pdf" -o run-report.pdf
-```
-
-### Наблюдать события и отменять работу
-
-```sh
-curl -fsSN "http://127.0.0.1:8000/v1/runs/$RUN_ID/events"
-curl -fsSN -H 'Last-Event-ID: 4' "http://127.0.0.1:8000/v1/runs/$RUN_ID/events"
-curl -fsS -X POST "http://127.0.0.1:8000/v1/runs/$RUN_ID/cancel"
-```
-
-Каждое SSE-событие имеет `id`, вид и JSON-полезную нагрузку. При `Last-Event-ID: 4` сервер возвращает события с номером больше четырёх. Поток закрывается после воспроизведения финального события. Подключение подписчика живёт независимо от фонового запуска. Повторная отмена уже отменённого запуска возвращает `cancelled`.
-
-| Ответ | Когда возвращается |
-| --- | --- |
-| `202` | Задача принята |
-| `404` | UUID корректен, запись с таким UUID отсутствует |
-| `409` | Отчёт запрошен до завершения либо отмена запрошена для другого терминального статуса |
-| `413` | Тело задания больше 64 КиБ |
-| `422` | Входной JSON, UUID, параметры или заголовок реплея не прошли валидацию |
-| `429` | Заполнена очередь ожидающих запусков |
-| `503` | PDF недоступен либо сервис не готов на `/health` |
-
-## Конфигурация и хранение
-
-Сервис загружает локальный `.env` и переменные окружения. Переменная окружения может переопределить настройку из файла. `.env.example` служит шаблоном. Git игнорирует `.env`, отчёты, локальную SQLite и вспомогательные артефакты.
-
-| Настройка | По умолчанию | Назначение |
-| --- | --- | --- |
-| `DEEPSEEK_API_KEY` | Пусто | Ключ для агентского режима |
-| `DEEPSEEK_BASE_URL` | `https://api.deepseek.com` | Базовый адрес Chat Completions API |
-| `DEEPSEEK_MODEL` | `deepseek-flash` | Модель агента |
-| `DATA_DIR` | `.data` | Каталог базы по умолчанию |
-| `DATABASE_URL` | SQLite в `DATA_DIR/sema.db` | Явный адрес базы. `sqlite://` использует память процесса |
-| `REPORTS_DIR` | `reports` | Папка документов Typst и PDF |
-| `MAX_RUN_SECONDS` | 86400 | Общий бюджет детерминированного и расширенного агентского запуска |
-| `MAX_TOOL_SECONDS` | 3600 | Бюджет одного вызова математического инструмента в дочернем процессе |
-| `MAX_AGENT_STEPS` | 128 | Лимит обращений к модели в расширенном агентском режиме |
-| `MAX_TOOL_CALLS` | 4096 | Лимит вызовов инструментов в детерминированном и расширенном агентском режиме |
-| `MAX_AGENT_TOKENS` | 4096000 | Бюджет токенов в расширенном агентском режиме |
-| `MAX_CONCURRENT_RUNS` | 2 | Одновременные активные исследования |
-| `MAX_PENDING_RUNS` | 32 | Ёмкость очереди ожидающих исследований |
-| `MAX_ANSATZ_DEGREE` | 4 | Максимальный вес в детерминированном и расширенном агентском режимах, допустимый диапазон 1–8 |
-
-В расширенном агентском режиме бюджет ограничен настройками сервера и запроса. Модели отводится часть времени, а оставшееся время харнесс использует для покрытия зарегистрированных групп. Эффективные лимиты сохраняются в JSON-отчёте.
-
-Следующая команда сохраняет отчёты на диске, а состояние запуска держит в памяти.
-
-```sh
-DATABASE_URL=sqlite:// uv run sema benchmarks/nonlinear_transport.json --format pdf
-```
-
-Файловая SQLite сохраняет очередь и неопубликованные результаты при перезапуске. Планировщик снова подбирает задания `pending`. Работы, остановленные аварией в `running`, переходят в `interrupted`. Остаток уже сохранённых данных остаётся доступен в отчёте.
-
-## Docker и структура проекта
+### Docker
 
 ```sh
 docker build -t sema .
 docker run --rm -p 127.0.0.1:8000:8000 -v sema-data:/data sema
 ```
 
-Для агента передайте локальный файл настроек и укажите каталоги внутри смонтированного тома, если значения из `.env` их переопределяют.
+Pass provider settings at runtime only when needed. The image stores data under `/data`. Keep the service on a trusted network.
+
+## Configuration and limits
+
+| Environment variable | Default | Scope |
+|---|---:|---|
+| `DATA_DIR` | `.data` | Database and UUID archives |
+| `REPORTS_DIR` | `reports` | Latest public reports |
+| `DATABASE_URL` | unset | Optional SQLite URL |
+| `MAX_RUN_SECONDS` | 86,400 | Wall time per bounded run |
+| `MAX_TOOL_SECONDS` | 3,600 | Hard deadline for one mathematical subprocess |
+| `MAX_TOOL_CALLS` | 4,096 | Tool calls per bounded run |
+| `MAX_AGENT_STEPS` | 128 | Model turns in expanded searches |
+| `MAX_AGENT_TOKENS` | 4,096,000 | Token budget in expanded searches |
+| `MAX_CONCURRENT_RUNS` | 2 | Active jobs per scheduler |
+| `MAX_PENDING_RUNS` | 32 | Queue capacity |
+| `MAX_ANSATZ_DEGREE` | 4 | Default maximum weight in bounded searches |
+
+The ordinary request budget can lower these limits. There is no separate cumulative CAS limit unless requested. **Special case:** `agent` with `expand_auxiliary_search: false` uses the exhaustive budget policy. Explicitly set `run_seconds`, `tokens`, `agent_steps` and `tool_calls` if you need ceilings there. The subprocess deadline still applies. Restart a running service after changing settings.
+
+## Tests and report regeneration
 
 ```sh
-docker run --rm -p 127.0.0.1:8000:8000 -v sema-data:/data \
-  --env-file .env -e DATA_DIR=/data -e REPORTS_DIR=/data/reports sema
+.venv/bin/ruff check .
+.venv/bin/python -m pytest -q
+.venv/bin/python -m pytest -q tests/test_equation_reports.py
 ```
 
-| Путь | Ответственность |
-| --- | --- |
-| `src/mathematics/` | Ограниченный парсер, редукция, баланс, анзац и проверка |
-| `src/agent/`, `src/tools/` | Стратегии, инструменты, лимиты и журнал действий |
-| `src/application/`, `src/storage/` | Планировщик, дочерние процессы, SQLite и версии протоколов |
-| `src/reporting/`, `templates/` | Подготовка данных и шаблоны Markdown и PDF |
-| `benchmarks/` | Воспроизводимые постановки |
-| `tests/` | Символьные проверки, тесты агента и HTTP |
-
-[Протокол исследования и отчёта](docs/PROTOCOL.md) · [Архитектура](docs/ARCHITECTURE.md) · [Математическая спецификация](docs/MATHEMATICS.md) · [Дорожная карта](docs/ROADMAP.md)
-
-### Вложенные анзацы агента
-
-Инструмент `solve_with_ansatz` принимает структурированное поле `expression`
-для дробей, сумм, произведений, степеней и производных вложенных выражений.
-[Грамматика и пример вызова](docs/ARCHITECTURE.md#вложенные-выражения-профиля).
-Это аргумент инструмента, а не поле входного уравнения.
-Проверить весь путь от тестового вызова модели до PDF можно без API.
+Pytest uses local computations and fake providers. Running the report script directly is a separate operation. It regenerates all seven public reports using the heuristic by default.
 
 ```sh
-.venv/bin/python -m pytest -q tests/integration/test_profile_expression.py
+.venv/bin/python tests/test_equation_reports.py
 ```
+
+The script's `--mode agent` and `--mode llm_extension` options use the configured provider and can incur charges. For a profile comparison against saved evidence, run
+
+```sh
+.venv/bin/python tests/test_equation_reports.py --compare-reference "$REFERENCE_JSON" "$RUN_JSON"
+```
+
+For implementation guidance, start with [AGENTS.md](AGENTS.md). Model instructions live in [templates/agent](templates/agent/) and report templates in [templates/report](templates/report/).

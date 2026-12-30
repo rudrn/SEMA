@@ -1,212 +1,138 @@
-# SEMA · протокол исследования и отчёта
+# Research and reporting protocol
 
-## Версии и область действия
+Use this document to audit a run or implement a compatible client. The [mathematical specification](MATHEMATICS.md) explains the formulas. The [architecture](ARCHITECTURE.md) maps each step to code.
 
-**Протокол исследования v12** определяет получение и проверку результата. Он применяется к детерминированному и агентскому режимам. **Протокол отчёта v14** определяет состав JSON, Markdown и PDF. Версия схемы входного JSON `schema_version: 1` живёт отдельно от этих версий.
+The current [protocol constants](../src/application/protocol.py) are **research 12** and **report 14**. The request and event schema version is 1. Read the recorded versions when comparing historical runs. A missing historical version means unknown. A wording change that preserves the semantics does not require a new mathematical protocol.
 
-В начале вычислений `run_started` фиксирует `research_protocol_version: 12`. В завершённом JSON-отчёте поле `protocol` содержит версии `research` и `report`. Если запуск был отменён до старта или создан до введения этой метки, `protocol.research` равен `null`. Исторические запуски сохраняют исходную версию исследования. Для новых запусков событие `run_started` также записывает данные о коде и окружении планировщика. В JSON эти данные доступны в `source`. Версию отчёта определяет текущий генератор. Сохранённые файлы представляют собой опубликованные снимки.
+## 1. Record the problem
 
-Изменение математического критерия приёмки, порядка обязательных этапов поиска или правил остановки требует пересмотра версии исследования. Изменение обязательных полей и разделов отчёта требует пересмотра версии отчёта и проверок совместимости. Изменения типографики и переформулировки при сохранении смысла допускаются в пределах версии. [Версии в коде](../src/application/protocol.py)
+1. Validate the JSON object. Reject unknown fields, invalid symbols, unsafe expressions and incompatible settings. Keep the submitted residual and source metadata so a reader can identify the exact problem.
+2. Record dependent and independent variables, equation parameters, assumptions, `solve_for`, the phase if supplied, and any pre-search specialization. A result for a reduced PDE must be labeled accordingly.
+3. Record the requested laws, coefficient settings, bases, solution types, mode and budgets. Preserve omitted fields when omission allows later symbolic choices. Record the effective limits separately.
+4. Allocate a run UUID and a fresh research state. The same equation name does not authorize reuse of earlier calculations. Only an explicit checkpoint supplies prior evidence.
+5. The run-start event captures the research version and source provenance. The source fingerprint covers package code, templates and, in a checkout, entry points and dependency metadata. Record the working-tree state when interpreting a Git revision.
 
-## 1. Принять и зафиксировать постановку
+## 2. Reduce and analyze
 
-1. Клиент передаёт `ResearchRequest`. Режим, исходный остаток, имена переменных, параметры, допущения, преобразование и виды искомых решений записываются в `input` запуска.
-2. Уравнение всегда трактуется как \(M=0\). Для ОДУ система использует единственную независимую координату. Для ПДУ клиент указывает сначала пространственную, затем временную координату и может задать фазу \(z=kx+\omega t\). Если фаза опущена, первичный анализ сохраняет исходное ПДУ со статусом `reduction_required`. Для постоянного кандидата фазовая редукция не требуется.
-3. Входной разбор принимает ограниченное полиномиальное выражение по зависимой переменной и её производным. Числа остаются точными, а деление на выражение из параметров фиксирует условие ненулевого знаменателя даже при его сокращении.
-4. `parameters` объявляет вещественные символы. `solve_for` задаёт единственные параметры, относительно которых решатель вправе строить подстановки. Для прочих символов сохраняются ограничения и связи ветви. При заданной редукции `solve_for` может включать параметры фазы.
-5. `auxiliary_equations` и `ansatz_families` задают разрешённые гипотезы в указанном порядке. По умолчанию детерминированный режим использует `logistic` с `polynomial`. Начальные настройки агентского режима включают `logistic`, `jacobi`, `polynomial` и `log_derivative`. Если пользователь не указал каталог, `expand_auxiliary_search` включается автоматически. Скалярная грамматика для `auxiliary_parameters` разрешает точные числа и объявленные параметры.
-6. Детерминированный режим берёт минимум из клиентских и серверных пределов. Расширенный агентский режим также берёт минимум из клиентских и серверных пределов. В узком режиме учитываются явно запрошенные лимиты и серверный тайм-аут операции. Фактические значения записываются в `limits`.
-7. Заявка с корректным входом получает UUID и состояние `pending`. Этапы поиска начинаются только после перехода в `running`.
+For an ODE, identify the profile and derivatives directly. For a PDE, preserve the original residual and apply $u(x,t)=y(kx+\omega t-z_0)$. Record the phase coefficients, their origin and the chain-rule substitutions. If the phase is absent, select a supported symbolic reduction before attempting a nonconstant profile. If reduction fails, report that limitation.
 
-## 2. Разобрать уравнение и выполнить редукцию
+Record the reduced ODE. When a first integral is established, retain both equations, the integration constant and its relations. Verify all branches in the original equation.
 
-1. Управляющий процесс запускает символьный инструмент анализа в отдельном процессе. Результат записывается в `research.analysis`, событие `equation_analyzed` отмечает, завершился ли анализ и какие целые степени он предложил.
-2. Для ПДУ строится профиль \(u(x,t)=Y(z)\). По правилу цепочки оригинальная производная \(\partial_x^a\partial_t^b u\) переходит в \(k^a\omega^bY^{(a+b)}(z)\). Сохраняются исходные координаты, общий вид фазы и ОДУ, формулы цепного правила, значения коэффициентов из запроса и символы фазы из `solve_for`. Отчёт показывает общий переход к ОДУ до подстановки конкретных коэффициентов. Значения найденных символов фазы приводятся в решении системы по ветвям.
-3. Для автономного ОДУ профиль \(Y(z)\) записывается напрямую. Обозначение \(Y_j\) в отчёте означает производную порядка \(j\), а \(Y_0=Y\).
-4. При тайм-ауте или неподдерживаемом преобразовании отчёт показывает фактический статус анализа. Такой исход оставляет возможность конечного перебора допустимых степеней, если выбранная стратегия и остаток бюджета это позволяют.
+For each dominant balance record the candidate pole order, terms of maximal weight, leading coefficient equation, allowed amplitudes and parameter conditions. Distinguish a complex formal amplitude from a real-domain check. Keep fractional orders and possible root substitutions visible. Orders beyond the configured weight are skipped.
 
-## 3. Вычислить доминирующий баланс
+## 3. Build the plan
 
-1. Обозначить \(s=z-z_*\) и подставить \(Y\sim A s^{-p}\) при \(A\ne0\) и \(p>0\).
-2. Для монома \(C\prod_j Y_j^{n_j}\) вычислить степень \(d=\sum_jn_j\), вес \(w=\sum_j jn_j\), показатель \(-dp-w\) и ведущий множитель \(C A^d \prod_j[(-p)_{\underline j}]^{n_j}\). Нижний индекс у \((-p)_{\underline j}\) означает падающий факториал от дифференцирования \(s^{-p}\).
-3. Найти совпадения показателей для потенциально ведущих слагаемых. Требуются как минимум два активных члена с одинаковой наименьшей степенью после учёта условий ветви. Вырождение ведущего коэффициента открывает отдельную ветвь. Равные вес и степень также допускают специальный баланс.
-4. Приравнять сумму ведущих коэффициентов к нулю. Сохранить найденные \(p\), допустимые ненулевые амплитуды, условия и итоговое ведущее выражение. Неопределённая амплитуда отображается как неустановленная величина.
-5. Положительное целое \(p\) даёт кандидатный вес \(N=p\). Для каждой пары закона и анзаца проверяется, есть ли моном такого веса. Дробные, символические и выходящие за бюджет значения остаются в анализе.
+Each trial identifies an auxiliary law, coefficient modes, family, weight and any custom basis or transformation. Keep the exact `trial_key` separate from the `canonical_key` used for proven equivalences. Record aliases, parameter transport, estimated complexity and group.
 
-6. Для каждого баланса сопоставить условия активных и более сингулярных членов с исходными условиями. Противоречие исключает кандидата до выбора веса и сохраняется в `excluded_balances`. В частности, строгое неравенство влечёт ненулевость разности его сторон, а ненулевость произведения влечёт ненулевость множителей. При явно полученной комплексной амплитуде проверяется совместность оставшихся ограничений на параметры. Точный вещественный свидетель для этих параметров позволяет присвоить статус `compatible`. При неустановленной совместности статус `conditional` допускает пробную гипотезу с явной пометкой в отчёте.
+| Decision | Required evidence |
+|---|---|
+| Merge planned trials | A supported change of variables maps the admissible spaces and conditions |
+| Reuse an existing result | A matching representative and its saved result, with transport where needed |
+| Attempt a different parameterization | The proposed change alters the admissible space or equivalence is undecided |
+| Skip or reject a proposal | A concrete reason such as an unsupported operation, invalid weight or configured bound |
+| Retry a system | A link to the earlier hypothesis and the available residual equations, conditions and assignments |
 
-## 4. Выбрать допустимые гипотезы
+The local baseline visits catalog entries sequentially. The heuristic combines balance, complexity estimates, prior outcomes, group coverage and remaining resources. A fixed input gives a reproducible ordering for the same observations. Different timeout points can change later observations.
 
-### Измерение вклада стратегии
+For model-assisted paths, store the selector of each attempted hypothesis. A proposal only becomes an attempt when the harness dispatches it. A finish request does not override the coverage rules. Consult the [mode table](../README.md#choose-a-search-strategy) for the differences between selection, delegation and extension.
 
-Операция получает минимум из тайм-аута инструмента, доступного времени CAS и общего остатка. В старом режиме `agent` до передачи управления также действует резерв на покрытие. Бюджет больше не делится по числу вспомогательных законов. Перед созданием гипотезы проверяется остаток. `selector` указывает источник выбора. `hypotheses_started_by` считает зарегистрированные гипотезы текущего сегмента, `hypotheses_executed_by` учитывает вернувшиеся операции, включая тайм-ауты. `model_responded` фиксирует получение ответа, `model_participated` требует выполненной модельной гипотезы. В случае сбоя провайдера или отсутствия такого участия для запрошенного режима модели указывается суффикс `_with_fallback`.
+### Heuristic first
 
-`inherited_hypotheses` хранит идентификаторы гипотез из снимка. Семейства с унаследованной ветвью и подтверждённые частные случаи не засчитываются в прирост. Для новых канонических семейств используется первый источник в порядке обнаружения. Сопоставление с литературой доступно только отдельной процедуре оценки.
+The initial allowance includes analysis. `heuristic_cas_seconds` is valid only for `heuristic_then_agent` and must be smaller than the total CAS budget when both are given. The CLI comparison script requires an explicit larger total when the first allowance is set.
 
-### Детерминированный режим
+At `heuristic_stage_finished`, save the reason, elapsed CAS time, call count, verified IDs and coverage. Restore the total limits before asking the model for work outside the catalog. The agent sees the remaining resources and feedback from its own proposals. Previously verified profiles remain available. A repeated rejection, no proposal or provider failure can end discovery.
 
-1. Если для непостоянного поиска фаза ПДУ опущена, стратегия выбирает символическую аффинную редукцию. Если запрошены постоянные решения, один раз рассматривается \(N=0\).
-2. Для каждой включённой пары простейшего уравнения и семейства анзаца исследуются допустимые положительные целые веса из баланса в пределах `max_degree`.
-3. Если таких степеней нет, запускается перебор допустимых весов до \(N_{\max}\) для этой пары. В журнал добавляется `bounded_degree_search`.
-4. Каждая попытка использует один и тот же инструмент `solve_with_ansatz`. Если подходящие степени баланса есть, само по себе отсутствие решения на них дополнительных степеней в детерминированном режиме не открывает.
+An exhausted first stage can leave `reason=heuristic_cas_time` even after the second stage succeeds. If the entire allowance is exhausted, the total budget takes precedence. A first stage that uses all available resources can leave no time for a model call.
 
-### Сравнительные режимы
+## 4. Execute and preserve branches
 
-`baseline` использует порядок регистрации гипотез. `heuristic` обновляет приоритеты после каждой попытки. При одинаковом входном каталоге `agent` может выбирать базис и порядок и продолжает покрытие обязательной очереди средствами `heuristic`. Во всех режимах инструмент `solve_with_ansatz` использует один формат системы и один критерий проверки по исходному уравнению.
+1. Validate the trial using the [tool schema](../src/application/trial.py). Check law coefficients, basis weights, domain restrictions and supported transformations.
+2. Construct the ansatz with named unknowns. Derive the necessary derivatives from the auxiliary law, substitute into the reduced equation and retain all nonzero divisor conditions.
+3. Reduce to independent basis terms. Save the coefficient equations and the correspondence between equations and powers. A preview or a prepared system does not count as a solved branch.
+4. Factor, branch, eliminate and back-substitute. When division requires $d\ne0$, investigate $d=0$ separately if admissible. Preserve correlated parameter assignments and compatibility conditions on each branch.
+5. Try exact univariate roots before expensive general elimination where appropriate. A nonlinear solver can yield usable candidates while leaving exceptional cases open. A failed operation does not certify inconsistency.
+6. Retain unresolved systems and available elimination steps. A retry may reverse the variable order or try a Gröbner basis first. The worker may omit a long trace to fit its transfer budget. Mark missing evidence explicitly.
 
-`search_budget.cas_seconds` ограничивает суммарное время математических вызовов, включая подготовку и завершение дочерних процессов. `run_seconds` ограничивает время всего исследования, а `tool_seconds` ограничивает одну операцию. Математический инструмент может возвращать ограниченный остаток алгебраических ветвей раньше тайм-аута. Сложная операция прерывается внешним процессом при достижении жёсткого лимита. У `list_hypotheses` есть поля `prioritize`, `priority` и `retry`. Они работают с ключом запланированной гипотезы. Поле `id` указывает на результат конкретной попытки.
+### Resource accounting
 
-Продолжение использует снимок исследования и получает новый UUID. Бюджет и метрики времени относятся к новому сегменту, а прежний сегмент доступен по `research.resumed_from`. Вычисленные профили, попытки, очередь, нерешённые системы и ограниченный кэш подготовленных коэффициентов сохраняются в прежнем техническом формате.
+The [configuration table](../README.md#configuration-and-limits) lists ordinary defaults. A request can lower them. Wall time includes provider latency and persistence. CAS time measures elapsed time inside mathematical calls, including process overhead. Parallel system load can change both. The sum of CAS time and model time need not equal total elapsed time.
 
-### Агентский режим
+- A batch can use only its own remaining allowance and the remaining global budget. A single tool call is bounded by the tightest applicable deadline.
+- For solve calls lasting at least two seconds, the process allocates half the timeout to algebra and sets a cooperative verification deadline at 70% of the timeout. The algebra allowance is divided across law components. The remaining deadline bounds each operation, normally to half the component allowance.
+- The algebraic solver visits at most 2,048 queue entries per invocation. It preserves pending branches when the cap or deadline is reached. The worker output limit is 32 MiB. A transfer failure is a technical limitation.
+- The hard process deadline remains authoritative. Cancellation terminates the child. Only evidence already delivered to the parent can survive a hard stop.
+- Count tool calls, model turns and tokens separately. Record the model and provider failure when known. A token count alone cannot establish monetary cost.
 
-1. Анализ запускается до первого обращения к модели. Системный промпт собирается один раз на запуск из основного шаблона и [памятки по МПУ](../templates/agent/simplest_equation_method.md.j2). В неё подставляются только включённые вспомогательные уравнения и семейства. JSON-контекст содержит постановку, предложенные степени, уже рассмотренные гипотезы, идентификаторы найденных решений и остаток бюджета. В пределах выбранной фазы контекст сохраняет ответы об анализе и балансе. Каталог и список гипотез обновляются в сводке на каждом шаге. После успешного чтения соответствующий справочный инструмент убирается из списка, предлагаемого модели. Выбор новой фазы снова открывает эти инструменты.
-2. Для ПДУ без заданной фазы доступен `select_traveling_wave`. Вызов регистрирует гипотезу с двумя новыми символическими коэффициентами и повторяет анализ. Решатель вправе находить эти коэффициенты в системе анзаца. Исходный запрос сохраняется в прежнем виде. Модель запрашивает инструменты из таблицы. Выполняются структурированные вызовы с проверенными аргументами. Ответы инструмента возвращаются модели с соответствующим `tool_call_id`.
-3. Агент выбирает разрешённые постановкой простейшие уравнения, семейства и веса. Вес из баланса имеет приоритет при совпадении с доступным весом базиса. Дробный порядок не округляется. При отсутствии совпадения допустим ограниченный пробный поиск по весам из каталога. Нулевой вес соответствует отдельной попытке найти постоянные решения.
-4. Гипотеза фиксируется до вычисления. Повтор того же простейшего уравнения, семейства, веса и преобразований в пределах запуска распознаётся по идентификатору. В журнале отражается пропуск повторного вычисления.
-5. В расширенном агентском режиме DeepSeek выбирает прямые испытания и делегирует серии. Детерминированный план включает нормализованные законы, параметрические законы, смешанные анзацы и поддерживаемые степенные подстановки. После завершения выбора моделью оставшиеся испытания запускаются в пределах бюджета. На этапе публикации непроверенные гипотезы отмечаются как `skipped`, а недоступные варианты преобразований как `unsupported`. Если для конкретного запуска сохранён неразрешённый коэффициентный остаток, его условия можно получить по ID гипотезы. Покрытие относится к зарегистрированному плану.
+## 5. Verify the original equation
 
-| Инструмент | Результат |
-| --- | --- |
-| `select_traveling_wave` | Выбор аффинной фазовой гипотезы для ПДУ с незаданной фазой |
-| `analyze_equation` | Краткая сводка уже выполненного анализа |
-| `find_dominant_balance` | Степени, амплитуды и условия из анализа |
-| `list_simplest_equations` | Доступные простейшие уравнения и их полюсные порядки |
-| `search_batch` | Серия проверок из очереди в заданной моделью области с возвратом управления после серии |
-| `solve_with_ansatz` | Проверка выбранного закона и базиса, построение системы либо решение с проверкой кандидатов |
-| `verify_solution` | Чтение доказательства сохранённого кандидата текущего запуска |
-| `list_hypotheses` | Ожидающие гипотезы, статусы и страницы неразрешённых ветвей по ID |
-| `compare_solutions` | Проверка эквивалентности двух подтверждённых профилей на совпадающих областях |
-| `finish_research` | Сигнал завершения выбора гипотез моделью |
+For each candidate, reconstruct the formula, phase, assignments, assumptions and domain. Keep the auxiliary defining relations for implicit profiles. Restore derivatives with respect to the original coordinates and substitute symbolically. Simplify the residual under compatible parameter relations and valid divisor conditions.
 
-Неизвестный инструмент, некорректные аргументы, чужой идентификатор и вес вне области поиска порождают `tool_error`. Стоимость по токенам записывается из `usage.total_tokens` провайдера. Харнесс сохраняет отдельно исходную причину остановки модели и ресурс, который ограничил дальнейшее покрытие. Если модель перестаёт добавлять новые сведения или гипотезы, оставшиеся допустимые комбинации проверяются без её участия.
+| Verification status | Interpretation |
+|---|---|
+| `verified` | The exact residual vanishes under the stated admissible conditions |
+| `rejected` | Verification establishes a contradiction or failure of the candidate |
+| `inconclusive` | The residual, consistency or domain could not be established |
 
-## 5. Построить и решить систему коэффициентов
+Only verified candidates enter `research.solutions`. An admissible parameter witness is useful for consistency. Agreement at sampled points cannot prove an identity. A constant profile does not satisfy a request for nonconstant solutions.
 
-1. Специализировать закон простейшего уравнения точными параметрами. Обнаруженные компоненты \(V=S(Q)\) исследовать отдельно. Для стандартного Якоби выделяется \(m=1\), включая символическое \(m\). Ветви Риккати и Вейерштрасса раскрываются по дискриминанту при восстановлении профиля.
-2. Построить взвешенный полином по \(Q,V\) или полином по \(Q'/Q\). В режиме точного веса требуется хотя бы один ненулевой коэффициент старшего веса. При поиске непостоянных решений хотя бы один градиент фазы по исходной координате должен быть ненулевым.
-3. Дифференцировать анзац оператором соответствующего закона. Для \(V^2=P(Q)\) сводить производные и остаток по этому соотношению. Для \(Q'/Q\) учитывать \(Q\ne0\) при очистке знаменателя. Приравнять коэффициенты нормальной формы к нулю. [Законы, формулы и базисы](MATHEMATICS.md#каталог-простейших-уравнений-m4)
-4. Решать систему относительно \(a_0,\ldots,a_N\) и разрешённых в `solve_for` параметров. Приоритет имеют линейное исключение и факторизация. Небольшую систему с рациональными коэффициентами можно сократить эквивалентным базисом Грёбнера. Для линейного исключения при неизвестной ненулевости ведущего коэффициента сохраняются варианты с ненулевым и нулевым коэффициентом. Нулевой вариант добавляет условия на старший коэффициент и остаток. Если старший коэффициент нелинейного уравнения зависит от фиксированных параметров и может обнулиться, дополнительно рассматривается уравнение меньшей степени.
-5. Для одномерных рациональных систем вычисляется общий делитель и точные вещественные корни. Для небольших рациональных систем применяется также лексикографическое исключение. При общем нелинейном остатке используются найденные подстановки, а неразрешённая система сохраняется с исходными условиями и связями параметров. Статусы ветвей различают подтверждение, противоречие, неразрешённый результат, тайм-аут и неподдерживаемую постановку. Отчёт приводит решения системы, доступные шаги исключения и число сокращённых шагов.
-6. Каждая ветвь передаёт на проверку коэффициенты, подстановки для разрешённых параметров, свободные коэффициенты, условия и формулу профиля. Короткие числовые выражения упрощаются символьно перед подстановкой. Для ПДУ применяется исходная фаза с найденными параметрами.
+Keep the candidate ID, originating hypothesis, algebraic branch, formula or implicit realization, parameter substitutions, exclusions, original and reduced residual evidence and verification status. Inspect the saved result through `verify_solution`. A hypothesis ID cannot substitute for a candidate reference.
 
-## 6. Проверить каждый кандидат на исходном уравнении
+## 6. Interpret outcomes at the correct level
 
-1. Восстановить явный или локальный неявный профиль, указать область и доказать непостоянство для ненулевого веса. Подставить найденные значения в профиль и параметры волны. Использовать производные этого профиля по каждой первоначальной координате. Для ПДУ проверка выполняется на исходном дифференциальном остатке после восстановления координат.
-2. Упростить остаток по закону реализованной ветви, сохраняя ограничения знаменателей, интервалы вне полюсов и связи параметров. Если после упрощения остаётся ненулевое выражение, нулевую невязку при условиях ветви можно установить сведением числителя по полиномиальным равенствам.
-3. Проверить совместность условий. Для условной ветви реализация ищет точную вещественную подстановку, подтверждающую возможность условий. Если такую подстановку подтвердить не удалось, статус остаётся `inconclusive`.
-4. Присвоить кандидату один из трёх статусов из таблицы. Внутренний контракт приёмки требует, чтобы `verified` сопровождался канонической точной нулевой невязкой в AST.
+| Level | How to read it |
+|---|---|
+| Run | `pending` and `running` describe active work. `completed`, `budget_exhausted`, `cancelled`, `interrupted` and `failed` are terminal states. |
+| Plan | Unattempted trials belong under `skipped_hypotheses`. Keep excluded balances and unsupported transformations distinguishable. |
+| Hypothesis | Distinguish verified branches, proved inconsistency, no admissible nonconstant candidate, unresolved algebra, unsupported work and interruption. |
+| Candidate | Use only the three verification statuses above. |
+| Algebra | Read `algebraic_completeness` and `unresolved_branches` together. A verified hypothesis can still contain unresolved branches. |
 
-| Статус кандидата | Значение |
-| --- | --- |
-| `verified` | Тождество нулевой невязки исходного уравнения доказано при указанных условиях |
-| `rejected` | Получено противоречие, неопределённость выражения или доказуемо ненулевая невязка |
-| `inconclusive` | Для решения о тождестве или совместности условий данных недостаточно |
+`completed` means the execution path finished. `resolved_within_tested_systems` concerns the systems actually tested. Neither label proves that all exact solutions of the original equation have been found. For a timeout report the stage and surviving evidence. Never infer nonexistence from a time limit.
 
-Только `verified` попадает в `research.solutions` и HTTP `/solutions`. Ноль кодируется как `0` в полях `text` и `latex` и как AST `{"op":"rational","numerator":"0","denominator":"1"}`. Состояние гипотезы `verified` требует хотя бы одного такого кандидата. Сбой этого контракта прерывает обработку результата текущей гипотезы. Статус запуска, статус гипотезы и статус проверки кандидата отвечают на разные вопросы.
+## 7. Count discoveries
 
-Список решений объединяет совпадающие записи по приведённой формуле, связям параметров, условиям и области определения. При сравнении учитываются явные равенства параметров числам, некоторые эквивалентные условия ненулевости и тождества коротких гиперболических профилей. Исходные ветви и проверки сохраняются. Произвольные перепараметризации семейств могут потребовать отдельного доказательства.
+Group profiles only under a supported equivalence. Preserve alternative representations, phase shifts, parameter conditions, domains and branch provenance. Distinguish a specialization, a limit and an undecided match. A residual of zero for two expressions does not imply equality of their families.
 
-## 7. Завершить запуск и сохранить доказательства
+| Field in `research.metrics` | Interpretation |
+|---|---|
+| `canonical_families` | Count under the current grouping rules, excluding known specializations |
+| `verified_realizations` | Realizations retained across families |
+| `attempted_hypotheses` | Distinct trial keys attempted |
+| `solved_coefficient_systems` | Result components marked verified |
+| `catalog_results_reused` | Recorded uses of established catalog equivalences |
+| `time_to_first_verified_seconds` | First recorded verified discovery, if any |
+| `family_discoveries` | Earliest recorded realization of each discovered family, with selector and timing |
+| `new_canonical_families` | Families attributed to the continuation after removing inherited provenance and known specializations |
+| `new_nondegenerate_families` | New families without the `degenerate_pde` label |
+| `effective_mode` | Requested strategy with a fallback suffix where applicable |
 
-1. При явно заданном `editorial_review: true` после агентского поиска отдельный вызов без инструментов передаёт DeepSeek полный Markdown, включая исходное уравнение, расчёт и итоговые решения. Модель возвращает четыре английских абзаца для разделов редукции, баланса, решения и итога. Они сохраняются в `research.report_narrative` как технический комментарий. Научный Markdown и PDF содержат только структурированные записи вычислений. Событие `report_narrative` фиксирует статус, модель и токены. При сбое провайдера или неверном формате ответа публикуется математический отчёт. Детерминированный режим формирует отчёт локально.
-2. SQLite сохраняет вход, лимиты, состояние исследования и события. Номера событий возрастают в пределах запуска. Обновление снимка и добавление связанного события происходят в одной транзакции.
-3. `run_finished` фиксирует терминальное состояние и причину. Терминальный статус сохраняется при повторном чтении и после восстановления сервиса.
+A provider reply and an executed model-selected hypothesis are separate events. Inspect `model_responded`, `model_participated`, `provider_failure` and selector counts. When a model strategy falls back, report it separately from both pure local searches and successful model participation.
 
-| Статус запуска | Как его читать |
-| --- | --- |
-| `completed` | Стратегия достигла условия остановки. Список проверенных решений может быть пустым |
-| `budget_exhausted` | Исчерпан общий лимит времени, шагов, вызовов или токенов. Уже проверенные решения сохраняются |
-| `failed` | Ошибка конфигурации, провайдера или обработки результата |
-| `cancelled` | Пользователь отменил запуск |
-| `interrupted` | Работа планировщика или процесса прекратилась до завершения |
+## 8. Present the evidence
 
-4. Тайм-аут отдельного инструмента фиксируется в его результате и завершает соответствующий дочерний процесс. Поиск может перейти к следующей гипотезе в пределах общего бюджета. Общий тайм-аут отменяет активное вычисление. При пользовательской отмене запись новых результатов для запуска прекращается, а ответ об отмене дожидается остановки действующего вычисления.
-5. При запуске планировщик возвращает очереди ожидающие работы. Найденные записи `running` предыдущего процесса переводятся в `interrupted`. Завершённые гипотезы и события сохраняются.
+Use the [report template](../templates/report/report.md.j2) and the same structured evidence for all verbosity levels. Any optional editorial text is subordinate to the recorded mathematics.
 
-## 8. Сформировать отчёт
+1. State the problem, source, assumptions and pre-search specializations.
+2. Show the phase and reduction or identify the original ODE.
+3. Present the dominant balances and amplitude conditions.
+4. Introduce the method and organize the construction by hypothesis. For each attempt give the law, ansatz, weight justification, derivatives, substitution, coefficient system, branch relations, solutions and verification as available. Finish the current hypothesis before moving to the next. If an operation ended before an equation was recorded, say so.
+5. Summarize verified families with their conditions, realizations, domain restrictions and provenance.
+6. Put coverage, unsuccessful attempts, resource limits and unsolved cases in the appendix.
 
-### JSON
+Use `summary` for an overview, `standard` for the normal presentation and `detailed` for derivation review. Read the technical JSON when a long expression is abbreviated. Presentation must never change a branch, a condition or its status.
 
-JSON отчёта объединяет `input`, эффективные `limits`, `protocol`, `id`, время и причину завершения, `research` и журнал `events` в порядке `sequence`.
+## Publication and recovery
 
-| Путь | Содержимое |
-| --- | --- |
-| `research.analysis` | Редукция, фаза, условия, таблица степеней, условно допустимые, совместные и исключённые балансы |
-| `research.hypotheses[].result` | Анзац, вес, семейство, закон и коэффициентные уравнения с отмеченными мономами, ветви и причины сбоев |
-| `research.hypotheses[].result.candidates[]` | Коэффициенты, формула, ограничения координат, начальные данные для неявной реализации, условия параметров и проверка ветви |
-| `research.solutions[]` | Доказанные частные решения с идентификатором исходной гипотезы |
-| `research.usage` | Вызовы инструментов, шаги агента, суммарные токены поиска и отчёта, модель поиска |
-| `research.report_narrative` | В API и CLI JSON для агентского режима — редакторские пояснения, статус, модель и токены генерации |
-| `source` | Версии SEMA, Python и SymPy, базовый коммит при наличии и SHA-256 исходных файлов |
+The manager builds the report from an ordered event stream and the run snapshot. It archives Markdown, Typst, PDF and JSON by UUID under `DATA_DIR/run-reports/`. The latest name-based Typst and PDF go to `REPORTS_DIR`. An unnamed input uses a label derived from its expression and a digest. The renderer gives Pandoc and Typst up to 240 seconds each.
 
-Символьное выражение передаётся объектом с представлениями `text`, `latex` и ограниченным `ast`. Поле `ast` может быть `null` для представления, которое текущий сериализатор не поддерживает. В отчёте хранятся исходные данные доказательства и его точный итог.
+SQL cleanup follows successful publication. If publication fails, retain the finished row and its events so export can be retried. Avoid manually removing a database or scheduler lock during an active run.
 
-### Научный отчёт
+To resume, supply the original UUID of an interrupted, cancelled or budget-exhausted request. The manager creates a new run with the original input, current permitted budgets and the saved research snapshot. Completed work remains available. A fresh submission starts without that history. Removing the UUID archive after SQL cleanup removes the corresponding recovery evidence.
 
-1. Постановка с исходным уравнением, допущениями и ссылкой на источник.
-2. Редукция бегущей волны и первый интеграл, когда включён и доказан.
-3. Доминирующий баланс. Ведущие амплитуды рассматриваются над комплексными числами. Дробный порядок сопровождается предложением замены.
-4. Построение решений по гипотезам. Для каждой попытки приводятся вспомогательный закон, анзац, подстановка, система коэффициентов, ветви и проверка в исходном уравнении. Недостающие записи отмечаются явно.
-5. Сводка проверенных семейств с указателями на гипотезы и ветви.
-Приложение содержит исходы гипотез, подробные шаги исключения, пропуски и статистику покрытия.
+## Reproducibility checklist
 
-В научном отчёте бегущая волна записывается как $u(x,t)=y(z)$, а производные профиля — через нижние индексы. Уравнения нумеруются последовательно. Коэффициентные системы и найденные связи параметров оформляются выровненными блоками. Отображаемые обозначения и порядок множителей выбираются отдельно от сохранённых символьных выражений.
-
-Все режимы показывают попытки, сохранённые коэффициентные системы и символическую проверку. Сохранённые шаги исключения находятся в приложении. `detailed` дополнительно показывает подробный список пропущенных гипотез. Режим влияет только на представление. Опциональный комментарий модели хранится в техническом JSON.
-
-### Артефакты
-
-- В `REPORTS_DIR` публикуются `<name>.typ` и `<name>.pdf`. PDF компилируется из сохранённого Typst с оформлением из `templates/report/page.typ`.
-- В архиве по UUID хранятся Markdown, Typst, PDF и один JSON запуска. Этот JSON содержит проверенные профили и семейства, условия, доказательства, вход, версии, лимиты, Git, журнал и сырые данные ветвей. Поля `execution_status`, `search_coverage`, `algebraic_completeness`, `unresolved_branches` и `skipped_hypotheses` описывают разные свойства.
-- API принимает `markdown`, `json`, `typst` и `pdf` в параметре `format`. Эндпоинт `/v1/runs/{id}/solutions` возвращает проверенные решения.
-- После успешной публикации планировщик удаляет записи завершённого запуска из SQLite. При сбое записи сохраняются для повторной публикации.
-
-## 9. Повторить исследование
-
-1. Сохранить поле `input` из JSON запуска, список разрешённых параметров, режим и сведения из `source`. Для локально изменённого исходного кода сохранить патч относительно указанного коммита или точную копию кода. Для сравнения зафиксировать эффективные бюджеты из отчёта и версии протоколов. Для агентского режима сохранить поставщика модели, модель и редакцию промпта.
-2. Сопоставлять выражения по символьной эквивалентности, а условия по области применимости. UUID, отметки времени и последовательность ходов модели служат для трассировки отдельных запусков.
-3. В опыте без заранее заданного решения подготовить вход до поиска. После запуска проверить найденные формулы прямым дифференцированием исходного остатка. В протоколе результата указать исследованные степени, найденные ветви и их условия.
-4. Для выводов об общем множестве решений или сравнении методов требуется отдельное обоснование. Пустой результат фиксирует только исход проведённого поиска при данном бюджете.
-
-Статистика объединения различает алиасы, исключённые при построении
-каталога, алиасы с результатом вычисленного представителя и повторные
-запросы инструмента. Для аффинного преобразования Риккати техническая
-запись хранит коэффициенты обеих форм, квадрат положительного масштаба
-и формулы переноса профиля и фазы. Алиас ссылается на проверенные
-реализации представителя. Нерешённые ветви представителя сохраняют
-свой статус.
-
-Подробный вывод `detailed` содержит таблицы попыток и доказательства.
-Таблицы разбиты на блоки по 12 строк. Обычный отчёт сохраняет формулы,
-параметры, области определения и компактную сводку покрытия.
-
-### Бюджет и результаты инструментов
-
-Для расширенного поиска настройки по умолчанию задают до 86 400 секунд на исследование и до 3600 секунд на вызов математического инструмента. Отдельный бюджет CAS применяется по явному запросу. До 4096 вызовов инструментов, 128 шагов модели и 4 096 000 токенов на исследование. При вызове решателя от двух секунд до половины времени выделяется на алгебру и делится между компонентами закона. На одну операцию допускается до половины времени алгебры компоненты в пределах остатка. Лимит обхода за один вызов алгебраического решателя составляет 2048 шагов. Это верхние границы. API-провайдер может тарифицировать каждый запрос, в том числе повторный.
-
-Многошаговая модель получает результат последнего хода с идентификатором каждого вызова. В пределах 64 000 байт контекста передаётся полный обмен, при переполнении — помеченное сокращение. Если и сокращение не помещается, сводка сообщает о пропуске. Исходные результаты хранятся отдельно. Порог передачи результата из дочернего процесса составляет 32 МиБ. Превышение порога ограничивает вычислительное покрытие и не доказывает несовместность системы.
-
-### Делегирование в расширенном режиме agent
-
-Каждая серия получает от 1 до 16 попыток. Поля `auxiliaries`, `families`, `degree` и `parametric` ограничивают множество ожидающих испытаний. Пустые списки разрешают все включённые варианты. Флаг `parametric` фильтрует варианты с явно заданными режимами коэффициентов. После каждого вычисления общая функция выбора пересчитывает приоритет. Значения `stop_on` позволяют остановиться после первого нового профиля, первой нерешённой ветви или заданного числа попыток. Таймаут, неподдерживаемая гипотеза и пустая область досрочно завершают серию.
-
-Локальный `cas_seconds` серии может только уменьшить доступное ей время. После выхода он снимается. Учитываются вызов самой серии и каждый вызов решателя. Каждый результат фиксируется обычным способом до следующей попытки. В `search_batch_finished` передаются статус остановки, затраты и сводки проверок. Общий предел может прервать серию до публикации этого события. При обычной передаче остатка планировщику записывается `agent_handoff`. В отчёте и метриках различаются `agent` (прямое решение), `agent_batch` (делегированная серия) и `heuristic` (самостоятельное продолжение). Проверка в рамках делегированной серии свидетельствует об участии модели, но не считается её прямой гипотезой.
-
-### Дополнительные гипотезы и независимость эксперимента
-
-`extended_heuristic` и `discovery` используют два стартовых испытания
-эвристики при новой задаче. Для продолжения из снимка этот этап пропускается.
-Затем контрольная стратегия или модель предлагает до `agent_steps` расширений.
-Счётчик ходов модели у детерминированного контроля остаётся нулевым.
-Если время осталось, выполняются очередные элементы стандартного плана.
-Дополнительные попытки учитываются по источнику выбора и не входят в знаменатель
-покрытия исходного каталога. Гипотезы с различными степенями преобразования
-профиля и знаменателя имеют разные ключи. Поля преобразований и локальной
-квадратуры необязательны. Математические критерии допуска решений не изменились.
-
-Для независимых запусков создают новые задачи без передачи снимка. В пакете
-экспериментов для этого опускают `--paired`. Аргумент `--blind` удаляет
-названия, источник и ручные подсказки каталога. Архив других запусков не
-передаётся модели. Между ходами внутри одного исследования допускается
-использование его собственных результатов.
+- Save the original JSON, reported source fingerprint, dependency versions, effective limits, hardware and model settings. Record the exact command and whether work was paired.
+- Keep publication references isolated until after the search. A prescribed-hypothesis regression tests symbolic capability. An autonomous run also tests selection.
+- Compare equal CAS time and equal wall time separately. Repeat model runs, report failures and variability, and retain every outcome.
+- Match profiles under parameter maps, admissible phase changes and domain restrictions. Explain a missed reference by tracing the plan, attempt, algebraic branches, realization and equivalence checks.
+- Use the [experimental notes](AGENT_EVALUATION.md) for examples of misleading raw counts.
